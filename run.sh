@@ -131,6 +131,21 @@ run_test_suite() {
     "${BUILD_DIR}/grit_llm_test"
 
     echo ""
+    echo -e "${BLUE}[*] Compiling B2-B4 regression tests (watcher tail, log parser, command guard)...${NC}"
+    "${CC}" -std=c23 -Wall -Wextra -Wpedantic -pthread -Isrc -Iinclude -Llib \
+        tests/test_watcher_tail.c src/core/watcher.c src/db/db.c -lsqlite3 \
+        -o "${BUILD_DIR}/grit_watcher_tail_test"
+    "${BUILD_DIR}/grit_watcher_tail_test"
+    "${CC}" -std=c23 -Wall -Wextra -Wpedantic -pthread -Isrc -Iinclude -Llib \
+        tests/test_log_parser.c src/core/watcher.c src/db/db.c -lsqlite3 \
+        -o "${BUILD_DIR}/grit_log_parser_test"
+    "${BUILD_DIR}/grit_log_parser_test"
+    "${CC}" -std=c23 -Wall -Wextra -Wpedantic -Isrc -Iinclude \
+        tests/test_command_guard.c src/mentor/command_guard.c \
+        -o "${BUILD_DIR}/grit_command_guard_test"
+    "${BUILD_DIR}/grit_command_guard_test"
+
+    echo ""
     echo -e "${BLUE}[*] Executing Python GUI Logic & C Engine Verification Suite...${NC}"
     build_libgrit_shared
     python3 tests/test_gui_logic.py

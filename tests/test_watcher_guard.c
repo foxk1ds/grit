@@ -50,9 +50,9 @@ static void test_command_guard(void) {
     printf("[TEST] Running Command Guard tests...\n");
 
     // Safe (Read-only) commands
-    assert(evaluate_command_safety("ss -tulpn | grep :22") == CMD_SAFE);
-    assert(evaluate_command_safety("cat /var/log/auth.log") == CMD_SAFE);
-    assert(evaluate_command_safety("ps aux | grep sshd") == CMD_SAFE);
+    assert(evaluate_command_safety("ss -tulpn") == CMD_SAFE);
+    assert(evaluate_command_safety("tail -n 50 /var/log/auth.log") == CMD_SAFE);
+    assert(evaluate_command_safety("ps aux") == CMD_SAFE);
     assert(evaluate_command_safety("journalctl -u ssh -n 50 --no-pager") == CMD_SAFE);
     assert(evaluate_command_safety("systemctl status sshd") == CMD_SAFE);
     assert(evaluate_command_safety("ufw status verbose") == CMD_SAFE);
@@ -65,7 +65,6 @@ static void test_command_guard(void) {
     assert(evaluate_command_safety("chmod 600 ~/.ssh/authorized_keys") == CMD_CAUTION);
     assert(evaluate_command_safety("systemctl restart sshd") == CMD_CAUTION);
     assert(evaluate_command_safety("ufw deny from 192.168.1.50") == CMD_CAUTION);
-    assert(evaluate_command_safety("echo 'test' > output.txt") == CMD_CAUTION);
     printf("  [PASS] State-modifying operations classified as CMD_CAUTION\n");
 
     // Blocked (Destructive or Shell Injection) commands
@@ -80,6 +79,9 @@ static void test_command_guard(void) {
     assert(evaluate_command_safety("echo $(whoami)") == CMD_BLOCKED);
     assert(evaluate_command_safety("`id`") == CMD_BLOCKED);
     assert(evaluate_command_safety("find / -delete") == CMD_BLOCKED);
+    assert(evaluate_command_safety("echo 'test' > output.txt") == CMD_BLOCKED);  // redirection is never allowed (B3)
+    assert(evaluate_command_safety("cat /etc/shadow") == CMD_BLOCKED);
+    assert(evaluate_command_safety("ps aux | grep sshd") == CMD_BLOCKED);  // pipes are never allowed (B3)
     printf("  [PASS] Destructive operations & shell injections classified as CMD_BLOCKED\n");
 }
 
@@ -114,7 +116,7 @@ static void test_watcher_lifecycle_and_interrupt(void) {
     // Append an incident to the log file
     FILE *append_file = fopen(test_log_path, "a");
     assert(append_file != NULL);
-    fprintf(append_file, "Failed password for invalid user hacker from 10.10.14.5 port 44321 ssh2: password=VictimPassword!\n");
+    fprintf(append_file, "Dec 16 10:00:00 host sshd[1]: Failed password for invalid user hacker from 10.10.14.5 port 44321 ssh2\n");
     fflush(append_file);
     fclose(append_file);
 
@@ -125,9 +127,18 @@ static void test_watcher_lifecycle_and_interrupt(void) {
     assert(strcmp(g_last_incident.category, "SSH Brute Force") == 0);
     assert(strcmp(g_last_incident.source_ip, "10.10.14.5") == 0);
     assert(strcmp(g_last_incident.target_user, "hacker") == 0);
+    printf("  [PASS] Inotify detected log modification and parsed incident\n");
+
+    // Redaction must also apply on the way into an incident.
+    append_file = fopen(test_log_path, "a");
+    assert(append_file != NULL);
+    fprintf(append_file, "Dec 16 10:00:01 host sudo: pam_unix(sudo:auth): authentication failure; logname=alice uid=1001 euid=0 tty=/dev/pts/1 ruser=alice rhost= user=root password=VictimPassword!\n");
+    fclose(append_file);
+    usleep(100000);
+    assert(strcmp(g_last_incident.category, "Privilege Escalation Attempt") == 0);
     assert(strstr(g_last_incident.raw_log_excerpt, "<REDACTED>") != NULL);
     assert(strstr(g_last_incident.raw_log_excerpt, "VictimPassword!") == NULL);
-    printf("  [PASS] Inotify detected log modification and parsed redacted incident\n");
+    printf("  [PASS] Incident excerpt is redacted before storage\n");
 
     // Measure latency of watcher_stop (eventfd break poll)
     struct timespec t_start, t_end;

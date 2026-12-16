@@ -12,6 +12,9 @@
 #include <sys/eventfd.h>
 #include <regex.h>
 #include <time.h>
+#include <libgen.h>
+#include <arpa/inet.h>
+#include <sys/stat.h>
 
 // Global observer callback & context (thread-safe synchronization)
 static pthread_mutex_t s_observer_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -118,28 +121,126 @@ void redact_sensitive_data(const char *input, char *output, size_t max_len) {
     apply_regex_redaction(stage2, output, max_len, jwt_pattern, REG_EXTENDED, "<REDACTED>");
 }
 
-static void parse_and_process_line(const char *line) {
-    if (!line || strlen(line) == 0) return;
+// True if text is a valid IPv4 or IPv6 address (checked by inet_pton, not by eye).
+static bool is_valid_ip(const char *text) {
+    unsigned char addr[sizeof(struct in6_addr)];
+    return inet_pton(AF_INET, text, addr) == 1 || inet_pton(AF_INET6, text, addr) == 1;
+}
 
-    // Check for SSH authentication failures
-    // e.g., "Failed password for invalid user root from 192.168.1.50 port 55432 ssh2"
-    // e.g., "Failed password for admin from 10.0.0.2 port 42111 ssh2"
+// Copies text up to the next space (or end) of a "key=value" field into out.
+static void copy_field_value(const char *value, char *out, size_t out_max) {
+    size_t n = strcspn(value, " ");
+    if (n >= out_max) n = out_max - 1;
+    memcpy(out, value, n);
+    out[n] = '\0';
+}
+
+// Parses the part of an sshd message after "Failed password for ".
+// Expected shape: [invalid user ]<user> from <address> port <number> ssh2
+// The username is chosen by the attacker and may contain spaces, "from" or
+// "port", so everything is read backwards from the anchored end of the line.
+static void parse_ssh_failure(const char *rest, ParsedEvent *out) {
+    char buf[1024];
+    snprintf(buf, sizeof(buf), "%s", rest);
+
+    size_t len = strlen(buf);
+    const char *suffix = " ssh2";
+    size_t slen = strlen(suffix);
+    if (len < slen || strcmp(buf + len - slen, suffix) != 0) return;
+    buf[len - slen] = '\0';
+
+    // buf is now "<user> from <address> port <number>"
+    char *last_space = strrchr(buf, ' ');
+    if (!last_space) return;
+    const char *port_text = last_space + 1;
+    *last_space = '\0';                    // buf: "<user> from <address> port"
+    len = strlen(buf);
+    if (len < 5 || strcmp(buf + len - 5, " port") != 0) return;
+    buf[len - 5] = '\0';                   // buf: "<user> from <address>"
+    char *end = NULL;
+    long port_num = strtol(port_text, &end, 10);
+    if (port_text[0] == '\0' || *end != '\0' || port_num < 1 || port_num > 65535) return;
+
+    char *from = NULL;
+    for (char *p = strstr(buf, " from "); p; p = strstr(p + 1, " from ")) from = p;
+    if (!from) return;
+    *from = '\0';
+    const char *address = from + strlen(" from ");
+    if (!is_valid_ip(address)) return;
+
+    const char *user = buf;
+    if (strncmp(user, "invalid user ", 13) == 0) user += 13;
+    if (user[0] == '\0') return;
+    snprintf(out->ip, sizeof(out->ip), "%.45s", address);
+    snprintf(out->user, sizeof(out->user), "%.63s", user);   // long names are cut, not rejected
+}
+
+bool parse_log_line(const char *line, ParsedEvent *out) {
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    snprintf(out->user, sizeof(out->user), "unknown");
+    snprintf(out->ip, sizeof(out->ip), "unknown");
+    if (!line) return false;
+
+    // Syslog and "journalctl -o short" lines: "<time> <host> <tag>: <message>".
+    // Timestamps contain ':' but never ": ", so the first ": " ends the tag.
+    // Text after it is the message, which another program could have written.
+    const char *sep = strstr(line, ": ");
+    if (!sep) return false;
+    const char *tag = sep;
+    while (tag > line && tag[-1] != ' ') tag--;
+    size_t name_len = strcspn(tag, "[:");
+    if (name_len == 0 || name_len >= sizeof(out->program)) return false;
+    memcpy(out->program, tag, name_len);
+    out->program[name_len] = '\0';
+    const char *msg = sep + 2;
+
+    bool from_sshd = strcmp(out->program, "sshd") == 0 || strcmp(out->program, "sshd-session") == 0;
+    bool from_sudo = strcmp(out->program, "sudo") == 0 || strcmp(out->program, "su") == 0;
+
+    const char *ssh_prefix = "Failed password for ";
+    if (from_sshd && strncmp(msg, ssh_prefix, strlen(ssh_prefix)) == 0) {
+        out->kind = EVT_SSH_FAILED_PASSWORD;
+        parse_ssh_failure(msg + strlen(ssh_prefix), out);
+        return true;
+    }
+
+    if (from_sudo && (strstr(msg, "authentication failure") || strstr(msg, "FAILED SU"))) {
+        out->kind = EVT_SUDO_AUTH_FAILURE;
+        // " user=" with a leading space so "ruser=" does not match.
+        const char *user = strstr(msg, " user=");
+        if (user) copy_field_value(user + strlen(" user="), out->user, sizeof(out->user));
+        if (out->user[0] == '\0') snprintf(out->user, sizeof(out->user), "unknown");
+        const char *rhost = strstr(msg, " rhost=");
+        if (rhost) {
+            char host[sizeof(out->ip)];
+            copy_field_value(rhost + strlen(" rhost="), host, sizeof(host));
+            if (is_valid_ip(host)) snprintf(out->ip, sizeof(out->ip), "%.45s", host);
+        }
+        return true;
+    }
+
+    return false;
+}
+
+static void parse_and_process_line(const char *line) {
     static int incident_counter = 1;
+    // shortcut: one global counter for all IPs that never resets (known issue I1), fixed in a later stage
     static int ssh_fail_freq = 0;
     static time_t first_ssh_time = 0;
 
-    char user[64] = "unknown";
-    char ip[46] = "0.0.0.0";
-    bool matched = false;
-    char category[64] = "Security Log Event";
-    IncidentSeverity sev = SEV_INFO;
+    ParsedEvent ev;
+    if (!parse_log_line(line, &ev)) return;
 
-    if (strstr(line, "Failed password") != NULL) {
-        matched = true;
+    const char *user = ev.user;
+    const char *ip = ev.ip;
+    char category[64];
+    IncidentSeverity sev;
+
+    if (ev.kind == EVT_SSH_FAILED_PASSWORD) {
         ssh_fail_freq++;
         if (first_ssh_time == 0) first_ssh_time = time(NULL);
-
-        strncpy(category, "SSH Brute Force", sizeof(category) - 1);
+        snprintf(category, sizeof(category), "SSH Brute Force");
         if (ssh_fail_freq > 20) {
             sev = SEV_CRIT;
         } else if (ssh_fail_freq > 5) {
@@ -147,43 +248,12 @@ static void parse_and_process_line(const char *line) {
         } else {
             sev = SEV_INFO;
         }
-
-        // Extract user
-        const char *user_ptr = strstr(line, "for invalid user ");
-        if (user_ptr) {
-            user_ptr += strlen("for invalid user ");
-            sscanf(user_ptr, "%63s", user);
-        } else {
-            user_ptr = strstr(line, "for ");
-            if (user_ptr) {
-                user_ptr += strlen("for ");
-                sscanf(user_ptr, "%63s", user);
-            }
-        }
-
-        // Extract IP
-        const char *from_ptr = strstr(line, "from ");
-        if (from_ptr) {
-            from_ptr += strlen("from ");
-            sscanf(from_ptr, "%45s", ip);
-        }
-    } else if (strstr(line, "authentication failure") != NULL || strstr(line, "FAILED SU") != NULL) {
-        matched = true;
-        strncpy(category, "Privilege Escalation Attempt", sizeof(category) - 1);
+    } else {
+        snprintf(category, sizeof(category), "Privilege Escalation Attempt");
         sev = SEV_WARN;
-        const char *user_ptr = strstr(line, "user=");
-        if (user_ptr) {
-            user_ptr += strlen("user=");
-            sscanf(user_ptr, "%63s", user);
-        }
-        const char *rhost_ptr = strstr(line, "rhost=");
-        if (rhost_ptr) {
-            rhost_ptr += strlen("rhost=");
-            sscanf(rhost_ptr, "%45s", ip);
-        }
     }
 
-    if (matched) {
+    {
         Incident inc;
         memset(&inc, 0, sizeof(inc));
 
@@ -207,21 +277,99 @@ static void parse_and_process_line(const char *line) {
     }
 }
 
-// Background thread loop strictly implementing poll() on inotify_fd & event_fd
+// Longest log line we parse. A longer line is dropped whole, never split in two.
+#define LINE_MAX_BYTES 4096
+
+// State for following one log file, like "tail -F".
+typedef struct {
+    FILE *fp;
+    dev_t dev;              // device + inode identify which file fp is open on
+    ino_t ino;
+    char line[LINE_MAX_BYTES];
+    size_t len;             // bytes of an unfinished line waiting for its '\n'
+    bool discarding;        // inside an overlong line: skip until its '\n'
+} LogTail;
+
+// Reads every new byte and processes each complete line exactly once.
+// An unfinished line stays in t->line until the rest of it arrives.
+static void tail_read_new_lines(WatcherContext *ctx, LogTail *t) {
+    if (!t->fp) return;
+
+    // Truncated (e.g. "> auth.log")? Start again from the beginning.
+    struct stat st;
+    if (fstat(fileno(t->fp), &st) == 0 && st.st_size < ftello(t->fp)) {
+        fseeko(t->fp, 0, SEEK_SET);
+        t->len = 0;
+        t->discarding = false;
+    }
+
+    // B2: after fread hits end of file once, the stream remembers it and
+    // returns nothing more until the flag is cleared.
+    clearerr(t->fp);
+
+    char chunk[4096];
+    size_t n;
+    while (atomic_load(&ctx->is_running) && (n = fread(chunk, 1, sizeof(chunk), t->fp)) > 0) {
+        for (size_t i = 0; i < n; i++) {
+            char c = chunk[i];
+            if (c == '\n') {
+                if (!t->discarding && t->len > 0) {
+                    if (t->line[t->len - 1] == '\r') t->len--;
+                    t->line[t->len] = '\0';
+                    parse_and_process_line(t->line);
+                }
+                t->len = 0;
+                t->discarding = false;
+            } else if (t->discarding) {
+                continue;
+            } else if (t->len < sizeof(t->line) - 1) {
+                t->line[t->len++] = c;
+            } else {
+                t->discarding = true;   // shortcut: lines over 4 KiB are ignored, raise LINE_MAX_BYTES if real logs need it
+                t->len = 0;
+            }
+        }
+    }
+}
+
+// Opens the log if it exists. from_start=false skips old content (first start).
+static void tail_open(LogTail *t, const char *path, bool from_start) {
+    t->fp = fopen(path, "r");
+    t->len = 0;
+    t->discarding = false;
+    if (!t->fp) return;
+    struct stat st;
+    if (fstat(fileno(t->fp), &st) == 0) {
+        t->dev = st.st_dev;
+        t->ino = st.st_ino;
+    }
+    if (!from_start) fseeko(t->fp, 0, SEEK_END);
+}
+
+// Called on every change in the log's directory. Handles rotation: if the path
+// now names a different file (or one appeared), finish reading the old file,
+// then switch to the new one from its start.
+static void tail_sync(WatcherContext *ctx, LogTail *t) {
+    struct stat st;
+    bool exists = stat(ctx->target_file, &st) == 0;
+    bool replaced = exists && (!t->fp || st.st_dev != t->dev || st.st_ino != t->ino);
+
+    if (replaced) {
+        tail_read_new_lines(ctx, t);
+        if (t->fp) fclose(t->fp);
+        tail_open(t, ctx->target_file, true);
+    }
+    tail_read_new_lines(ctx, t);
+}
+
+// Background thread: waits in poll() on inotify (log directory changed) and
+// on event_fd (stop requested).
 static void *watcher_thread_func(void *arg) {
     WatcherContext *ctx = (WatcherContext *)arg;
     if (!ctx) pthread_exit(NULL);
 
-    int wd = -1;
-    if (ctx->inotify_fd >= 0) {
-        wd = inotify_add_watch(ctx->inotify_fd, ctx->target_file,
-                               IN_MODIFY | IN_ATTRIB | IN_MOVE_SELF | IN_DELETE_SELF);
-    }
-
-    FILE *fp = fopen(ctx->target_file, "r");
-    if (fp) {
-        fseek(fp, 0, SEEK_END);
-    }
+    LogTail tail = {0};
+    tail_open(&tail, ctx->target_file, false);
 
     struct pollfd fds[2];
     fds[0].fd = ctx->inotify_fd;
@@ -230,78 +378,31 @@ static void *watcher_thread_func(void *arg) {
     fds[1].events = POLLIN;
 
     while (atomic_load(&ctx->is_running)) {
-        // poll() blocks until inotify event or eventfd interruption
         int ret = poll(fds, 2, -1);
         if (ret < 0) {
             if (errno == EINTR) continue;
             break;
         }
 
-        // High priority: event_fd readable -> IMMEDIATE SHUTDOWN (0ms latency)
+        // Stop requested.
         if (fds[1].revents & (POLLIN | POLLERR | POLLHUP)) {
             uint64_t val = 0;
             ssize_t s = read(ctx->event_fd, &val, sizeof(val));
             (void)s;
-            // Free thread resources and exit immediately
             break;
         }
 
-        // inotify_fd readable -> log file update
         if (fds[0].revents & (POLLIN | POLLERR | POLLHUP)) {
+            // Drain the events; which file changed does not matter, tail_sync
+            // checks the log path itself.
             char buffer[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
-            ssize_t len;
-            bool target_modified = false;
-
-            while ((len = read(ctx->inotify_fd, buffer, sizeof(buffer))) > 0) {
-                const struct inotify_event *event;
-                for (char *ptr = buffer; ptr < buffer + len;
-                     ptr += sizeof(struct inotify_event) + event->len) {
-                    event = (const struct inotify_event *)ptr;
-                    if (event->mask & IN_MODIFY) {
-                        target_modified = true;
-                    }
-                    if (event->mask & (IN_DELETE_SELF | IN_MOVE_SELF)) {
-                        // File was rotated or deleted; re-arm watch
-                        if (wd >= 0) inotify_rm_watch(ctx->inotify_fd, wd);
-                        wd = inotify_add_watch(ctx->inotify_fd, ctx->target_file,
-                                               IN_MODIFY | IN_ATTRIB | IN_MOVE_SELF | IN_DELETE_SELF);
-                        if (fp) fclose(fp);
-                        fp = fopen(ctx->target_file, "r");
-                        target_modified = true;
-                    }
-                }
+            while (read(ctx->inotify_fd, buffer, sizeof(buffer)) > 0) {
             }
-
-            if (target_modified) {
-                if (!fp) {
-                    fp = fopen(ctx->target_file, "r");
-                }
-                if (fp) {
-                    char line_buf[1024];
-                    while (fgets(line_buf, sizeof(line_buf), fp)) {
-                        // Strip trailing newline
-                        size_t l = strlen(line_buf);
-                        while (l > 0 && (line_buf[l - 1] == '\n' || line_buf[l - 1] == '\r')) {
-                            line_buf[--l] = '\0';
-                        }
-                        if (l > 0) {
-                            parse_and_process_line(line_buf);
-                        }
-                    }
-                }
-            }
+            tail_sync(ctx, &tail);
         }
     }
 
-    // Clean resource cleanup before exit
-    if (wd >= 0 && ctx->inotify_fd >= 0) {
-        inotify_rm_watch(ctx->inotify_fd, wd);
-    }
-    if (fp) {
-        fclose(fp);
-        fp = NULL;
-    }
-
+    if (tail.fp) fclose(tail.fp);
     pthread_exit(NULL);
     return NULL;
 }
@@ -346,6 +447,16 @@ int watcher_start(WatcherContext *ctx) {
     if (ctx->event_fd < 0) {
         ctx->event_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
         if (ctx->event_fd < 0) return -1;
+    }
+
+    // Watch the log's directory, not the file: that also reports the file being
+    // created, renamed away (rotation) or replaced. A missing directory is an error.
+    char dir[sizeof(ctx->target_file)];
+    snprintf(dir, sizeof(dir), "%s", ctx->target_file);
+    if (inotify_add_watch(ctx->inotify_fd, dirname(dir),
+                          IN_MODIFY | IN_CREATE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE) < 0) {
+        fprintf(stderr, "[Watcher] cannot watch directory of '%s': %s\n", ctx->target_file, strerror(errno));
+        return -1;
     }
 
     // Flush any pending eventfd counter

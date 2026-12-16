@@ -59,7 +59,7 @@ static void test_response_parser(void) {
         "    \\\"mentor_analysis\\\": \\\"Multiple failed SSH authentications detected from untrusted source 192.168.1.50.\\\",\\n"
         "    \\\"actions\\\": [\\n"
         "      {\\n"
-        "        \\\"command\\\": \\\"ss -tulpn | grep :22\\\",\\n"
+        "        \\\"command\\\": \\\"ss -tulpn\\\",\\n"
         "        \\\"explanation\\\": \\\"Verify which service is listening on port 22\\\"\\n"
         "      },\\n"
         "      {\\n"
@@ -88,7 +88,7 @@ static void test_response_parser(void) {
     assert(resp.action_count == 3);
 
     // Action 1: ss (Safe)
-    assert(strcmp(resp.actions[0].command, "ss -tulpn | grep :22") == 0);
+    assert(strcmp(resp.actions[0].command, "ss -tulpn") == 0);
     assert(resp.actions[0].safety_level == CMD_SAFE);
 
     // Action 2: ufw deny (Caution)

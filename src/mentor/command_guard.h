@@ -4,13 +4,22 @@
 #include "core/types.h"
 
 /*
- * Evaluates command safety using an explicit allowlist/denylist logic tree.
- * Returns:
- *   CMD_SAFE    : Read-only observational commands (ss, cat, ps, grep, journalctl, etc.)
- *   CMD_CAUTION : State-modifying operations (kill, chmod, systemctl restart, ufw allow/deny, etc.)
- *   CMD_BLOCKED : Destructive commands, shell injection patterns, command chaining vulnerabilities (rm, dd, mkfs, > /dev/..., etc.)
+ * Default-deny command checker. Parses the command and accepts only known
+ * programs with known arguments. Returns:
+ *   CMD_SAFE    : read-only (ss, who, last, ps, ufw status, tail -n N <log>, ...)
+ *   CMD_CAUTION : known commands that change state (ufw deny from IP, kill PID, ...).
+ *                 "sudo <command>" is at best CAUTION.
+ *   CMD_BLOCKED : everything else: unknown programs, chaining, pipes, redirection,
+ *                 comments, quotes left open, interpreters, odd characters, parse errors.
+ * Never executes anything.
  */
 CommandSafety evaluate_command_safety(const char *raw_command);
+
+/*
+ * Sets the one file `tail -n N <file>` may read. NULL restores /var/log/auth.log.
+ * Not thread-safe: call it once at startup.
+ */
+void command_guard_set_log_path(const char *path);
 
 /*
  * Alias for evaluate_command_safety

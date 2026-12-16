@@ -4,6 +4,7 @@
 #include <stdatomic.h>
 #include <pthread.h>
 #include <stddef.h>
+#include <stdbool.h>
 #include "types.h"
 
 typedef struct {
@@ -27,6 +28,27 @@ void watcher_destroy(WatcherContext *ctx);
 void redact_sensitive_data(const char *input, char *output, size_t max_len);
 
 // Log analysis callback signature
+typedef enum {
+    EVT_NONE = 0,
+    EVT_SSH_FAILED_PASSWORD,
+    EVT_SUDO_AUTH_FAILURE
+} EventKind;
+
+// One security event read from one log line. Unparsed fields are "unknown".
+typedef struct {
+    EventKind kind;
+    char program[32];   // syslog tag, e.g. "sshd" or "sudo"
+    char user[64];
+    char ip[46];        // validated IPv4/IPv6 text, or "unknown"
+} ParsedEvent;
+
+/**
+ * Parses one complete log line. Log text is hostile: only lines whose syslog
+ * tag is the right program count, and the address is read from the anchored
+ * end of the sshd message and validated. Returns true if the line is an event.
+ */
+bool parse_log_line(const char *line, ParsedEvent *out);
+
 typedef void (*IncidentObserverCallback)(const Incident *incident, void *user_data);
 void watcher_register_observer(IncidentObserverCallback callback, void *user_data);
 
