@@ -6,515 +6,260 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
-#include <sys/types.h>
 #include <errno.h>
 #include <pthread.h>
 
 static sqlite3 *s_db = NULL;
 static pthread_mutex_t s_db_mutex = PTHREAD_MUTEX_INITIALIZER;
+static char s_error[512] = "";
 
-// Embedded DDL schema
-static const char *s_schema_ddl =
-    "PRAGMA foreign_keys = ON;\n"
-    "PRAGMA journal_mode = WAL;\n"
-    "PRAGMA synchronous = NORMAL;\n"
-    "\n"
-    "CREATE TABLE IF NOT EXISTS incidents (\n"
-    "    id TEXT PRIMARY KEY,\n"
-    "    timestamp INTEGER NOT NULL,\n"
-    "    severity INTEGER NOT NULL,\n"
-    "    raw_log TEXT NOT NULL,\n"
-    "    source_path TEXT NOT NULL,\n"
-    "    resolved INTEGER DEFAULT 0\n"
-    ");\n"
-    "\n"
-    "CREATE TABLE IF NOT EXISTS mentor_sessions (\n"
-    "    id TEXT PRIMARY KEY,\n"
-    "    incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,\n"
-    "    summary TEXT NOT NULL,\n"
-    "    diagnostic_question TEXT NOT NULL,\n"
-    "    created_at INTEGER NOT NULL\n"
-    ");\n"
-    "\n"
-    "CREATE TABLE IF NOT EXISTS mentor_commands (\n"
-    "    id INTEGER PRIMARY KEY AUTOINCREMENT,\n"
-    "    session_id TEXT NOT NULL REFERENCES mentor_sessions(id) ON DELETE CASCADE,\n"
-    "    command TEXT NOT NULL,\n"
-    "    safety_level INTEGER NOT NULL,\n"
-    "    purpose TEXT NOT NULL\n"
-    ");\n"
-    "\n"
-    "CREATE TABLE IF NOT EXISTS chat_messages (\n"
-    "    id INTEGER PRIMARY KEY AUTOINCREMENT,\n"
-    "    incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,\n"
-    "    sender TEXT NOT NULL CHECK(sender IN ('user', 'mentor')),\n"
-    "    content TEXT NOT NULL,\n"
-    "    timestamp INTEGER NOT NULL\n"
-    ");\n"
-    "\n"
-    "CREATE TABLE IF NOT EXISTS user_skills (\n"
-    "    skill_name TEXT PRIMARY KEY,\n"
-    "    xp INTEGER NOT NULL DEFAULT 0,\n"
-    "    level INTEGER GENERATED ALWAYS AS (xp / 100) VIRTUAL\n"
-    ");\n"
-    "\n"
-    "INSERT OR IGNORE INTO incidents (id, timestamp, severity, raw_log, source_path, resolved) VALUES\n"
-    "    ('GLOBAL', 0, 0, 'Global Conversation Stream', 'system', 1);\n"
-    "\n"
-    "INSERT OR IGNORE INTO user_skills (skill_name, xp) VALUES\n"
-    "    ('Brute Force Triage', 120),\n"
-    "    ('Privilege Escalation', 60),\n"
-    "    ('Credential Hygiene', 180),\n"
-    "    ('Network Auditing', 90),\n"
-    "    ('Firewall Hardening', 40);\n";
+const char *grit_db_last_error(void) { return s_error; }
 
-// Helper to recursively create directories with 0700 permissions
-static bool ensure_directory_exists(const char *dir_path) {
-    if (!dir_path || dir_path[0] == '\0') return false;
-
-    char temp[512];
-    snprintf(temp, sizeof(temp), "%s", dir_path);
-    size_t len = strlen(temp);
-
-    for (size_t i = 1; i < len; i++) {
-        if (temp[i] == '/') {
-            temp[i] = '\0';
-            if (mkdir(temp, 0700) != 0 && errno != EEXIST) {
-                return false;
-            }
-            temp[i] = '/';
-        }
-    }
-
-    if (mkdir(temp, 0700) != 0 && errno != EEXIST) {
-        return false;
-    }
-    return true;
+static void set_error(const char *fmt, const char *a, long b) {
+    snprintf(s_error, sizeof(s_error), fmt, a ? a : "", b);
 }
 
-// Resolves XDG data directory path
-static void get_default_db_path(char *out_path, size_t max_len) {
-    const char *xdg_data = getenv("XDG_DATA_HOME");
-    if (xdg_data && xdg_data[0] != '\0') {
-        snprintf(out_path, max_len, "%s/grit/grit.db", xdg_data);
-    } else {
-        const char *home = getenv("HOME");
-        if (home && home[0] != '\0') {
-            snprintf(out_path, max_len, "%s/.local/share/grit/grit.db", home);
-        } else {
-            snprintf(out_path, max_len, "/tmp/grit/grit.db");
+// Copy of schema.sql. tests/test_db.c fails if the two differ.
+static const char *s_schema_ddl =
+    "-- Grit database, schema version 1.\n"
+    "-- Source of truth for the tables. db.c embeds an identical copy (tests/test_db.c checks they match).\n"
+    "-- One writer per table:\n"
+    "--   Grit:       incidents, incident_lines, meta\n"
+    "--   web server: simulation_runs, attempts, skills, explanations\n"
+    "\n"
+    "PRAGMA journal_mode = WAL;\n"
+    "PRAGMA user_version = 1;\n"
+    "\n"
+    "-- One row per (category, source_ip) burst. Repeats raise count instead of adding rows.\n"
+    "CREATE TABLE incidents (\n"
+    "  id          TEXT PRIMARY KEY,\n"
+    "  rev         INTEGER NOT NULL UNIQUE,\n"
+    "  category    TEXT NOT NULL,\n"
+    "  source_ip   TEXT NOT NULL,\n"
+    "  target_user TEXT NOT NULL,\n"
+    "  count       INTEGER NOT NULL,\n"
+    "  first_seen  INTEGER NOT NULL,\n"
+    "  last_seen   INTEGER NOT NULL,\n"
+    "  severity    INTEGER NOT NULL CHECK (severity IN (0,1,2))\n"
+    ");\n"
+    "CREATE INDEX incidents_rev ON incidents(rev);\n"
+    "\n"
+    "-- Redacted evidence, numbered, so feedback can say \"line 3\".\n"
+    "CREATE TABLE incident_lines (\n"
+    "  incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,\n"
+    "  line_no     INTEGER NOT NULL,\n"
+    "  text        TEXT NOT NULL,\n"
+    "  PRIMARY KEY (incident_id, line_no)\n"
+    ");\n"
+    "\n"
+    "-- schema_version, grit_heartbeat (unix ms, written every 2 s).\n"
+    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);\n"
+    "\n"
+    "CREATE TABLE simulation_runs (\n"
+    "  id INTEGER PRIMARY KEY AUTOINCREMENT,\n"
+    "  scenario_id TEXT NOT NULL,\n"
+    "  started_at  INTEGER NOT NULL\n"
+    ");\n"
+    "\n"
+    "CREATE TABLE attempts (\n"
+    "  id INTEGER PRIMARY KEY AUTOINCREMENT,\n"
+    "  scenario_id TEXT NOT NULL,\n"
+    "  incident_id TEXT REFERENCES incidents(id) ON DELETE SET NULL,\n"
+    "  answer TEXT NOT NULL,\n"
+    "  type_correct INTEGER NOT NULL,\n"
+    "  evidence_correct INTEGER NOT NULL,\n"
+    "  action_correct INTEGER NOT NULL,\n"
+    "  hint_count INTEGER NOT NULL DEFAULT 0,\n"
+    "  created_at INTEGER NOT NULL\n"
+    ");\n"
+    "\n"
+    "CREATE TABLE skills (\n"
+    "  skill TEXT PRIMARY KEY,\n"
+    "  score REAL NOT NULL DEFAULT 0,\n"
+    "  attempts INTEGER NOT NULL DEFAULT 0,\n"
+    "  last_seen_at INTEGER\n"
+    ");\n"
+    "\n"
+    "CREATE TABLE explanations (\n"
+    "  attempt_id INTEGER PRIMARY KEY REFERENCES attempts(id) ON DELETE CASCADE,\n"
+    "  model_name TEXT NOT NULL,\n"
+    "  source TEXT NOT NULL CHECK (source IN ('model','fallback')),\n"
+    "  text TEXT NOT NULL,\n"
+    "  latency_ms INTEGER\n"
+    ");\n"
+    "\n"
+    "INSERT INTO meta (key, value) VALUES ('schema_version', '1');\n"
+    "INSERT INTO skills (skill) VALUES ('ssh_password_guessing'), ('sudo_misuse'), ('leaked_password');\n"
+;
+
+// Creates the directories above a file path (mode 0700: the database holds log evidence).
+static void ensure_parent_dir(const char *file) {
+    char dir[512];
+    snprintf(dir, sizeof(dir), "%s", file);
+    for (char *p = dir + 1; *p; p++) {
+        if (*p == '/') {
+            *p = '\0';
+            mkdir(dir, 0700);
+            *p = '/';
         }
     }
+}
+
+// Same order the web app uses: GRIT_DB, then the XDG data directory.
+static void default_db_path(char *out, size_t max) {
+    const char *env = getenv("GRIT_DB");
+    const char *xdg = getenv("XDG_DATA_HOME");
+    const char *home = getenv("HOME");
+    if (env && env[0]) snprintf(out, max, "%s", env);
+    else if (xdg && xdg[0]) snprintf(out, max, "%s/grit/grit.db", xdg);
+    else snprintf(out, max, "%s/.local/share/grit/grit.db", home && home[0] ? home : "/tmp");
+}
+
+static long long scalar(sqlite3 *db, const char *sql) {
+    sqlite3_stmt *st = NULL;
+    long long v = -1;
+    if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) == SQLITE_OK && sqlite3_step(st) == SQLITE_ROW)
+        v = sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
+    return v;
 }
 
 bool grit_db_init(const char *custom_path) {
     pthread_mutex_lock(&s_db_mutex);
+    if (s_db) { pthread_mutex_unlock(&s_db_mutex); return true; }
+    s_error[0] = '\0';
 
-    if (s_db != NULL) {
+    char path[512];
+    if (custom_path && custom_path[0]) snprintf(path, sizeof(path), "%s", custom_path);
+    else default_db_path(path, sizeof(path));
+    ensure_parent_dir(path);
+
+    sqlite3 *db = NULL;
+    if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL) != SQLITE_OK) {
+        set_error("cannot open database %s", path, 0);
+        sqlite3_close(db);
         pthread_mutex_unlock(&s_db_mutex);
-        return true; // Already initialized
+        return false;
     }
+    sqlite3_busy_timeout(db, 5000);
+    sqlite3_exec(db, "PRAGMA foreign_keys = ON;", NULL, NULL, NULL);
 
-    char db_file[512];
-    if (custom_path && custom_path[0] != '\0') {
-        snprintf(db_file, sizeof(db_file), "%s", custom_path);
-    } else {
-        get_default_db_path(db_file, sizeof(db_file));
-    }
+    long long version = scalar(db, "PRAGMA user_version");
+    long long tables = scalar(db, "SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'");
 
-    // Ensure parent directory exists with 0700 permissions
-    char dir_path[512];
-    snprintf(dir_path, sizeof(dir_path), "%s", db_file);
-    char *last_slash = strrchr(dir_path, '/');
-    if (last_slash) {
-        *last_slash = '\0';
-        ensure_directory_exists(dir_path);
-    }
-
-    int rc = sqlite3_open_v2(db_file, &s_db,
-                             SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL);
-    if (rc != SQLITE_OK && custom_path == NULL) {
-        // Fallback to /tmp if default home directory is read-only (e.g. containers / sandboxes)
-        snprintf(db_file, sizeof(db_file), "/tmp/grit_db.sqlite");
-        rc = sqlite3_open_v2(db_file, &s_db,
-                             SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL);
-    }
-    if (rc != SQLITE_OK) {
-        if (s_db) {
-            sqlite3_close(s_db);
-            s_db = NULL;
+    if (version == 0 && tables == 0) {
+        char *err = NULL;
+        if (sqlite3_exec(db, s_schema_ddl, NULL, NULL, &err) != SQLITE_OK) {
+            snprintf(s_error, sizeof(s_error), "cannot create schema: %s", err ? err : "unknown error");
+            sqlite3_free(err);
+            sqlite3_close(db);
+            pthread_mutex_unlock(&s_db_mutex);
+            return false;
         }
+    } else if (version == 0) {
+        // Tables from before schema versioning (the old Grit layout). Never touch them.
+        set_error("old Grit database at %s: move it aside and start again (its data is not used any more)", path, 0);
+        sqlite3_close(db);
+        pthread_mutex_unlock(&s_db_mutex);
+        return false;
+    } else if (version != GRIT_DB_VERSION) {
+        snprintf(s_error, sizeof(s_error), "database %.300s has version %lld, this Grit understands version %d", path, version, GRIT_DB_VERSION);
+        sqlite3_close(db);
         pthread_mutex_unlock(&s_db_mutex);
         return false;
     }
 
-    // Apply Pragmas and run idempotent migration
-    char *errmsg = NULL;
-    rc = sqlite3_exec(s_db, s_schema_ddl, NULL, NULL, &errmsg);
-    if (rc != SQLITE_OK) {
-        if (errmsg) {
-            sqlite3_free(errmsg);
-        }
-        sqlite3_close(s_db);
-        s_db = NULL;
-        pthread_mutex_unlock(&s_db_mutex);
-        return false;
-    }
-
+    s_db = db;
     pthread_mutex_unlock(&s_db_mutex);
     return true;
 }
 
 void grit_db_close(void) {
     pthread_mutex_lock(&s_db_mutex);
+    if (s_db) { sqlite3_close(s_db); s_db = NULL; }
+    pthread_mutex_unlock(&s_db_mutex);
+}
+
+static bool exec_simple(const char *sql) { return sqlite3_exec(s_db, sql, NULL, NULL, NULL) == SQLITE_OK; }
+
+bool grit_db_save_incident(Incident *inc) {
+    if (!inc) return false;
+    pthread_mutex_lock(&s_db_mutex);
+    if (!s_db) { pthread_mutex_unlock(&s_db_mutex); return false; }
+
+    bool ok = false;
+    sqlite3_stmt *st = NULL;
+    // IMMEDIATE takes the write lock now, so the rev we read cannot be taken by anyone else.
+    if (!exec_simple("BEGIN IMMEDIATE;")) goto done;
+
+    long long rev = scalar(s_db, "SELECT COALESCE(MAX(rev), 0) + 1 FROM incidents");
+
+    // The old row's rev must be free before the update, so the UNIQUE index is never violated.
+    const char *upsert =
+        "INSERT INTO incidents (id, rev, category, source_ip, target_user, count, first_seen, last_seen, severity) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) "
+        "ON CONFLICT(id) DO UPDATE SET rev=?2, category=?3, source_ip=?4, target_user=?5, "
+        "count=?6, first_seen=?7, last_seen=?8, severity=?9;";
+    if (sqlite3_prepare_v2(s_db, upsert, -1, &st, NULL) != SQLITE_OK) goto rollback;
+    sqlite3_bind_text(st, 1, inc->incident_id, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 2, rev);
+    sqlite3_bind_text(st, 3, inc->category, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 4, inc->source_ip, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 5, inc->target_user, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(st, 6, inc->frequency_count);
+    sqlite3_bind_int64(st, 7, (sqlite3_int64)inc->first_seen);
+    sqlite3_bind_int64(st, 8, (sqlite3_int64)inc->last_seen);
+    sqlite3_bind_int(st, 9, (int)inc->severity);
+    if (sqlite3_step(st) != SQLITE_DONE) goto rollback;
+    sqlite3_finalize(st);
+    st = NULL;
+
+    // Replace the evidence lines.
+    sqlite3_prepare_v2(s_db, "DELETE FROM incident_lines WHERE incident_id = ?1;", -1, &st, NULL);
+    sqlite3_bind_text(st, 1, inc->incident_id, -1, SQLITE_TRANSIENT);
+    if (sqlite3_step(st) != SQLITE_DONE) goto rollback;
+    sqlite3_finalize(st);
+    st = NULL;
+
+    if (sqlite3_prepare_v2(s_db, "INSERT INTO incident_lines (incident_id, line_no, text) VALUES (?1, ?2, ?3);", -1, &st, NULL) != SQLITE_OK) goto rollback;
+    for (int i = 0; i < inc->line_count && i < INCIDENT_MAX_LINES; i++) {
+        sqlite3_reset(st);
+        sqlite3_bind_text(st, 1, inc->incident_id, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int(st, 2, i + 1);
+        sqlite3_bind_text(st, 3, inc->lines[i], -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(st) != SQLITE_DONE) goto rollback;
+    }
+    sqlite3_finalize(st);
+    st = NULL;
+
+    if (!exec_simple("COMMIT;")) goto rollback;
+    inc->rev = rev;
+    ok = true;
+    goto done;
+
+rollback:
+    sqlite3_finalize(st);
+    st = NULL;
+    exec_simple("ROLLBACK;");
+done:
+    sqlite3_finalize(st);
+    pthread_mutex_unlock(&s_db_mutex);
+    return ok;
+}
+
+bool grit_db_set_meta(const char *key, const char *value) {
+    if (!key || !value) return false;
+    pthread_mutex_lock(&s_db_mutex);
+    bool ok = false;
     if (s_db) {
-        sqlite3_close(s_db);
-        s_db = NULL;
-    }
-    pthread_mutex_unlock(&s_db_mutex);
-}
-
-bool grit_db_save_incident(const Incident *incident, const MentorResponse *response) {
-    if (!incident) return false;
-
-    pthread_mutex_lock(&s_db_mutex);
-    if (!s_db) {
-        pthread_mutex_unlock(&s_db_mutex);
-        return false;
-    }
-
-    // 1. Insert or Replace into incidents
-    const char *sql_inc =
-        "INSERT OR REPLACE INTO incidents (id, timestamp, severity, raw_log, source_path, resolved) "
-        "VALUES (?, ?, ?, ?, ?, 0);";
-
-    sqlite3_stmt *stmt = NULL;
-    int rc = sqlite3_prepare_v2(s_db, sql_inc, -1, &stmt, NULL);
-    if (rc != SQLITE_OK) {
-        pthread_mutex_unlock(&s_db_mutex);
-        return false;
-    }
-
-    sqlite3_bind_text(stmt, 1, incident->incident_id, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(stmt, 2, (sqlite3_int64)(incident->last_seen > 0 ? incident->last_seen : time(NULL)));
-    sqlite3_bind_int(stmt, 3, (int)incident->severity);
-    sqlite3_bind_text(stmt, 4, incident->raw_log_excerpt, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 5, incident->category, -1, SQLITE_TRANSIENT);
-
-    rc = sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
-    if (rc != SQLITE_DONE) {
-        pthread_mutex_unlock(&s_db_mutex);
-        return false;
-    }
-
-    // 2. Persist Mentor Session & Commands if response provided
-    if (response) {
-        char session_id[64];
-        snprintf(session_id, sizeof(session_id), "SES-%s", incident->incident_id);
-
-        const char *sql_session =
-            "INSERT OR REPLACE INTO mentor_sessions (id, incident_id, summary, diagnostic_question, created_at) "
-            "VALUES (?, ?, ?, ?, ?);";
-
-        if (sqlite3_prepare_v2(s_db, sql_session, -1, &stmt, NULL) == SQLITE_OK) {
-            sqlite3_bind_text(stmt, 1, session_id, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(stmt, 2, incident->incident_id, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(stmt, 3, response->mentor_analysis, -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(stmt, 4, "What network ports or services are currently listening?", -1, SQLITE_STATIC);
-            sqlite3_bind_int64(stmt, 5, (sqlite3_int64)time(NULL));
-            sqlite3_step(stmt);
-            sqlite3_finalize(stmt);
+        sqlite3_stmt *st = NULL;
+        if (sqlite3_prepare_v2(s_db, "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=?2;", -1, &st, NULL) == SQLITE_OK) {
+            sqlite3_bind_text(st, 1, key, -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 2, value, -1, SQLITE_TRANSIENT);
+            ok = sqlite3_step(st) == SQLITE_DONE;
         }
-
-        // Insert suggested actions
-        const char *sql_cmd =
-            "INSERT INTO mentor_commands (session_id, command, safety_level, purpose) VALUES (?, ?, ?, ?);";
-
-        for (size_t i = 0; i < response->action_count && i < 3; i++) {
-            if (sqlite3_prepare_v2(s_db, sql_cmd, -1, &stmt, NULL) == SQLITE_OK) {
-                sqlite3_bind_text(stmt, 1, session_id, -1, SQLITE_TRANSIENT);
-                sqlite3_bind_text(stmt, 2, response->actions[i].command, -1, SQLITE_TRANSIENT);
-                sqlite3_bind_int(stmt, 3, (int)response->actions[i].safety_level);
-                sqlite3_bind_text(stmt, 4, response->actions[i].explanation, -1, SQLITE_TRANSIENT);
-                sqlite3_step(stmt);
-                sqlite3_finalize(stmt);
-            }
-        }
+        sqlite3_finalize(st);
     }
-
     pthread_mutex_unlock(&s_db_mutex);
-    return true;
-}
-
-bool grit_db_load_recent_incidents(Incident **out_incidents, size_t *out_count, size_t limit) {
-    if (!out_incidents || !out_count) return false;
-    *out_incidents = NULL;
-    *out_count = 0;
-
-    pthread_mutex_lock(&s_db_mutex);
-    if (!s_db) {
-        pthread_mutex_unlock(&s_db_mutex);
-        return false;
-    }
-
-    const char *sql =
-        "SELECT id, timestamp, severity, raw_log, source_path FROM incidents "
-        "ORDER BY timestamp DESC LIMIT ?;";
-
-    sqlite3_stmt *stmt = NULL;
-    if (sqlite3_prepare_v2(s_db, sql, -1, &stmt, NULL) != SQLITE_OK) {
-        pthread_mutex_unlock(&s_db_mutex);
-        return false;
-    }
-
-    sqlite3_bind_int(stmt, 1, (int)(limit > 0 ? limit : 50));
-
-    size_t capacity = 16;
-    Incident *list = malloc(capacity * sizeof(Incident));
-    if (!list) {
-        sqlite3_finalize(stmt);
-        pthread_mutex_unlock(&s_db_mutex);
-        return false;
-    }
-
-    size_t count = 0;
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
-        if (count >= capacity) {
-            capacity *= 2;
-            Incident *new_list = realloc(list, capacity * sizeof(Incident));
-            if (!new_list) {
-                free(list);
-                sqlite3_finalize(stmt);
-                pthread_mutex_unlock(&s_db_mutex);
-                return false;
-            }
-            list = new_list;
-        }
-
-        Incident *inc = &list[count];
-        memset(inc, 0, sizeof(Incident));
-
-        const unsigned char *id = sqlite3_column_text(stmt, 0);
-        sqlite3_int64 ts = sqlite3_column_int64(stmt, 1);
-        int sev = sqlite3_column_int(stmt, 2);
-        const unsigned char *raw = sqlite3_column_text(stmt, 3);
-        const unsigned char *src = sqlite3_column_text(stmt, 4);
-
-        if (id) snprintf(inc->incident_id, sizeof(inc->incident_id), "%s", (const char *)id);
-        inc->first_seen = (time_t)ts;
-        inc->last_seen = (time_t)ts;
-        inc->severity = (IncidentSeverity)sev;
-        if (raw) snprintf(inc->raw_log_excerpt, sizeof(inc->raw_log_excerpt), "%s", (const char *)raw);
-        if (src) snprintf(inc->category, sizeof(inc->category), "%s", (const char *)src);
-
-        count++;
-    }
-
-    sqlite3_finalize(stmt);
-    pthread_mutex_unlock(&s_db_mutex);
-
-    *out_incidents = list;
-    *out_count = count;
-    return true;
-}
-
-bool grit_db_save_chat_message(const char *incident_id, const char *sender, const char *message) {
-    if (!incident_id || !sender || !message) return false;
-
-    pthread_mutex_lock(&s_db_mutex);
-    if (!s_db) {
-        pthread_mutex_unlock(&s_db_mutex);
-        return false;
-    }
-
-    // Ensure parent incident exists to satisfy foreign key constraint
-    const char *sql_ensure_inc =
-        "INSERT OR IGNORE INTO incidents (id, timestamp, severity, raw_log, source_path, resolved) "
-        "VALUES (?, ?, 0, 'Active Investigation', 'chat', 0);";
-    sqlite3_stmt *stmt_inc = NULL;
-    if (sqlite3_prepare_v2(s_db, sql_ensure_inc, -1, &stmt_inc, NULL) == SQLITE_OK) {
-        sqlite3_bind_text(stmt_inc, 1, incident_id, -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int64(stmt_inc, 2, (sqlite3_int64)time(NULL));
-        sqlite3_step(stmt_inc);
-        sqlite3_finalize(stmt_inc);
-    }
-
-    const char *sql =
-        "INSERT INTO chat_messages (incident_id, sender, content, timestamp) VALUES (?, ?, ?, ?);";
-
-    sqlite3_stmt *stmt = NULL;
-    if (sqlite3_prepare_v2(s_db, sql, -1, &stmt, NULL) != SQLITE_OK) {
-        pthread_mutex_unlock(&s_db_mutex);
-        return false;
-    }
-
-    sqlite3_bind_text(stmt, 1, incident_id, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 2, sender, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 3, message, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(stmt, 4, (sqlite3_int64)time(NULL));
-
-    int rc = sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
-    pthread_mutex_unlock(&s_db_mutex);
-
-    return (rc == SQLITE_DONE);
-}
-
-bool grit_db_load_chat_history(const char *incident_id, ChatMessage **out_messages, size_t *out_count) {
-    if (!incident_id || !out_messages || !out_count) return false;
-    *out_messages = NULL;
-    *out_count = 0;
-
-    pthread_mutex_lock(&s_db_mutex);
-    if (!s_db) {
-        pthread_mutex_unlock(&s_db_mutex);
-        return false;
-    }
-
-    const char *sql =
-        "SELECT sender, content, timestamp FROM chat_messages WHERE incident_id = ? ORDER BY id ASC;";
-
-    sqlite3_stmt *stmt = NULL;
-    if (sqlite3_prepare_v2(s_db, sql, -1, &stmt, NULL) != SQLITE_OK) {
-        pthread_mutex_unlock(&s_db_mutex);
-        return false;
-    }
-
-    sqlite3_bind_text(stmt, 1, incident_id, -1, SQLITE_TRANSIENT);
-
-    size_t capacity = 8;
-    ChatMessage *list = malloc(capacity * sizeof(ChatMessage));
-    if (!list) {
-        sqlite3_finalize(stmt);
-        pthread_mutex_unlock(&s_db_mutex);
-        return false;
-    }
-
-    size_t count = 0;
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
-        if (count >= capacity) {
-            capacity *= 2;
-            ChatMessage *new_list = realloc(list, capacity * sizeof(ChatMessage));
-            if (!new_list) {
-                free(list);
-                sqlite3_finalize(stmt);
-                pthread_mutex_unlock(&s_db_mutex);
-                return false;
-            }
-            list = new_list;
-        }
-
-        ChatMessage *msg = &list[count];
-        memset(msg, 0, sizeof(ChatMessage));
-
-        const unsigned char *sender = sqlite3_column_text(stmt, 0);
-        const unsigned char *content = sqlite3_column_text(stmt, 1);
-        sqlite3_int64 ts = sqlite3_column_int64(stmt, 2);
-
-        if (sender) snprintf(msg->sender, sizeof(msg->sender), "%s", (const char *)sender);
-        if (content) snprintf(msg->content, sizeof(msg->content), "%s", (const char *)content);
-        msg->timestamp = (time_t)ts;
-
-        count++;
-    }
-
-    sqlite3_finalize(stmt);
-    pthread_mutex_unlock(&s_db_mutex);
-
-    *out_messages = list;
-    *out_count = count;
-    return true;
-}
-
-bool grit_db_add_skill_xp(const char *skill_name, int xp_delta) {
-    if (!skill_name) return false;
-
-    pthread_mutex_lock(&s_db_mutex);
-    if (!s_db) {
-        pthread_mutex_unlock(&s_db_mutex);
-        return false;
-    }
-
-    const char *sql =
-        "INSERT INTO user_skills (skill_name, xp) VALUES (?, ?) "
-        "ON CONFLICT(skill_name) DO UPDATE SET xp = MAX(0, user_skills.xp + excluded.xp);";
-
-    sqlite3_stmt *stmt = NULL;
-    if (sqlite3_prepare_v2(s_db, sql, -1, &stmt, NULL) != SQLITE_OK) {
-        pthread_mutex_unlock(&s_db_mutex);
-        return false;
-    }
-
-    sqlite3_bind_text(stmt, 1, skill_name, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int(stmt, 2, xp_delta);
-
-    int rc = sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
-    pthread_mutex_unlock(&s_db_mutex);
-
-    return (rc == SQLITE_DONE);
-}
-
-bool grit_db_get_skill_tree(SkillNode **out_skills, size_t *out_count) {
-    if (!out_skills || !out_count) return false;
-    *out_skills = NULL;
-    *out_count = 0;
-
-    pthread_mutex_lock(&s_db_mutex);
-    if (!s_db) {
-        pthread_mutex_unlock(&s_db_mutex);
-        return false;
-    }
-
-    const char *sql = "SELECT skill_name, xp, level FROM user_skills ORDER BY skill_name ASC;";
-
-    sqlite3_stmt *stmt = NULL;
-    if (sqlite3_prepare_v2(s_db, sql, -1, &stmt, NULL) != SQLITE_OK) {
-        pthread_mutex_unlock(&s_db_mutex);
-        return false;
-    }
-
-    size_t capacity = 8;
-    SkillNode *list = malloc(capacity * sizeof(SkillNode));
-    if (!list) {
-        sqlite3_finalize(stmt);
-        pthread_mutex_unlock(&s_db_mutex);
-        return false;
-    }
-
-    size_t count = 0;
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
-        if (count >= capacity) {
-            capacity *= 2;
-            SkillNode *new_list = realloc(list, capacity * sizeof(SkillNode));
-            if (!new_list) {
-                free(list);
-                sqlite3_finalize(stmt);
-                pthread_mutex_unlock(&s_db_mutex);
-                return false;
-            }
-            list = new_list;
-        }
-
-        SkillNode *node = &list[count];
-        memset(node, 0, sizeof(SkillNode));
-
-        const unsigned char *name = sqlite3_column_text(stmt, 0);
-        int xp = sqlite3_column_int(stmt, 1);
-        int level = sqlite3_column_int(stmt, 2);
-
-        if (name) snprintf(node->skill_name, sizeof(node->skill_name), "%s", (const char *)name);
-        node->xp = xp;
-        node->level = level;
-
-        count++;
-    }
-
-    sqlite3_finalize(stmt);
-    pthread_mutex_unlock(&s_db_mutex);
-
-    *out_skills = list;
-    *out_count = count;
-    return true;
+    return ok;
 }

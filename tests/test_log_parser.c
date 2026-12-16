@@ -74,6 +74,14 @@ int main(void) {
     expect("Dec 16 10:00:00 host myapp[9]: pam_unix(sudo:auth): authentication failure; user=root",
            false, EVT_NONE, "", "");
 
+    // Other sudo failure formats: the student typed the wrong password too often, or is not allowed to use sudo.
+    expect("Dec 16 10:00:00 host sudo: alice : 3 incorrect password attempts ; TTY=pts/1 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/su",
+           true, EVT_SUDO_AUTH_FAILURE, "alice", "unknown");
+    expect("Dec 16 10:00:00 host sudo[88]: bob : user NOT in sudoers ; TTY=pts/0 ; PWD=/home/bob ; USER=root ; COMMAND=/bin/ls",
+           true, EVT_SUDO_AUTH_FAILURE, "bob", "unknown");
+    expect("Dec 16 10:00:00 host myapp[9]: bob : user NOT in sudoers ; TTY=pts/0",
+           false, EVT_NONE, "", "");
+
     // Not events.
     expect("Dec 16 10:00:00 host sshd[1]: Accepted publickey for alice from 203.0.113.4 port 22 ssh2",
            false, EVT_NONE, "", "");

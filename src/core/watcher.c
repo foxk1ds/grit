@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "watcher.h"
+#include "tracker.h"
 #include "db/db.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +16,8 @@
 #include <libgen.h>
 #include <arpa/inet.h>
 #include <sys/stat.h>
+#include <pthread.h>
+#include <stdbool.h>
 
 // Global observer callback & context (thread-safe synchronization)
 static pthread_mutex_t s_observer_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -37,88 +40,132 @@ static void notify_incident(const Incident *inc) {
 }
 
 /*
- * Redaction Engine
- * Before Incident.raw_log_excerpt is populated, regex MUST strip:
- * 1. Private keys
- * 2. Passwords in cleartext
- * 3. JWTs
- * Replace with <REDACTED>
+ * Redaction engine (A5)
+ *
+ * Secrets are removed BEFORE a line is stored, shown or sent to a model.
+ * Each pattern below replaces what it matches with "<REDACTED>" (or a version
+ * that keeps the harmless punctuation around it).
+ *
+ * LIMITS: this is pattern matching. It cannot catch a secret that has no
+ * recognisable label, a password the user typed into a command, or formats
+ * we did not list. Treat it as a safety net, not a guarantee.
  */
-static void apply_regex_redaction(const char *in_str, char *out_str, size_t out_max,
-                                  const char *pattern, int cflags, const char *replacement) {
-    if (!in_str || !out_str || out_max == 0) return;
-
+typedef struct {
+    const char *pattern;
+    int cflags;
+    const char *replacement;
     regex_t re;
-    if (regcomp(&re, pattern, cflags) != 0) {
-        // Fallback: copy as much as possible if regex compilation failed
-        snprintf(out_str, out_max, "%s", in_str);
-        return;
-    }
+} RedactRule;
 
-    size_t repl_len = strlen(replacement);
-    size_t out_pos = 0;
-    const char *cursor = in_str;
-    regmatch_t match;
+// A value is a "quoted string", a 'quoted string', or a run of characters up to a space or separator.
+#define VALUE "(\"[^\"]*\"|'[^']*'|[^[:space:];,\"']+)"
 
-    out_str[0] = '\0';
+static RedactRule s_rules[] = {
+    // 1. A private key that starts and ends inside one string.
+    {"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[^-]*-----END [A-Z0-9 ]*PRIVATE KEY-----", REG_EXTENDED, "<REDACTED>", {0}},
+    // 2. password=X, "password": "X", password: 'two words', pwd=X ...
+    {"\"?(password|passwd|pwd)\"?[[:space:]]*[=:][[:space:]]*" VALUE, REG_EXTENDED | REG_ICASE, "<REDACTED>", {0}},
+    // 3. "the password is X"
+    {"(password|passwd|pwd)[[:space:]]+is[[:space:]]+[^[:space:];,]+", REG_EXTENDED | REG_ICASE, "<REDACTED>", {0}},
+    // 4. token=X, api_key=X, api-key: X, apikey=X, secret=X, access_key=X (also as JSON keys)
+    {"\"?(token|api[_-]?key|secret|access[_-]?key)\"?[[:space:]]*[=:][[:space:]]*" VALUE, REG_EXTENDED | REG_ICASE, "<REDACTED>", {0}},
+    // 5. Authorization: Bearer X / Basic X
+    {"Authorization[[:space:]]*[=:][[:space:]]*[A-Za-z]+[[:space:]]+[^[:space:]]+", REG_EXTENDED | REG_ICASE, "<REDACTED>", {0}},
+    // 6. a bare "bearer X"
+    {"bearer[[:space:]]+[A-Za-z0-9._~+/=-]+", REG_EXTENDED | REG_ICASE, "<REDACTED>", {0}},
+    // 7. user:password@ inside a URL; keeps "://" and "@" so the host stays readable
+    {"://[^/[:space:]@:]+:[^/[:space:]@]+@", REG_EXTENDED, "://<REDACTED>@", {0}},
+    // 8. JSON Web Tokens
+    {"eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]+", REG_EXTENDED, "<REDACTED>", {0}},
+    // 9. AWS access key ids
+    {"AKIA[0-9A-Z]{16}", REG_EXTENDED, "<REDACTED>", {0}},
+};
+#define RULE_COUNT (sizeof(s_rules) / sizeof(s_rules[0]))
 
-    while (*cursor != '\0' && out_pos + 1 < out_max) {
-        if (regexec(&re, cursor, 1, &match, 0) == 0) {
-            // Copy prefix before match
-            size_t prefix_len = (size_t)match.rm_so;
-            if (out_pos + prefix_len >= out_max) {
-                prefix_len = out_max - out_pos - 1;
-            }
-            memcpy(out_str + out_pos, cursor, prefix_len);
-            out_pos += prefix_len;
-            out_str[out_pos] = '\0';
+static pthread_once_t s_rules_once = PTHREAD_ONCE_INIT;
+static void compile_rules(void) {
+    for (size_t i = 0; i < RULE_COUNT; i++)
+        if (regcomp(&s_rules[i].re, s_rules[i].pattern, s_rules[i].cflags) != 0)
+            fprintf(stderr, "[Redaction] bad pattern %zu\n", i);
+}
 
-            // Insert replacement
-            if (out_pos + repl_len < out_max) {
-                memcpy(out_str + out_pos, replacement, repl_len);
-                out_pos += repl_len;
-                out_str[out_pos] = '\0';
-            }
+#define REDACT_WORK_MAX 8192
 
-            // Move cursor past match
-            cursor += match.rm_eo;
-        } else {
-            // No more matches, copy the remaining string
-            size_t rem_len = strlen(cursor);
-            if (out_pos + rem_len >= out_max) {
-                rem_len = out_max - out_pos - 1;
-            }
-            memcpy(out_str + out_pos, cursor, rem_len);
-            out_pos += rem_len;
-            out_str[out_pos] = '\0';
+// Replaces every match of one rule. Result goes to out (always NUL terminated).
+static void apply_rule(RedactRule *rule, const char *in, char *out, size_t out_max) {
+    size_t repl_len = strlen(rule->replacement), pos = 0;
+    const char *cursor = in;
+    regmatch_t m;
+    out[0] = '\0';
+    while (*cursor && pos + 1 < out_max) {
+        // REG_NOTBOL: a later search must not treat the middle of the line as its start.
+        if (regexec(&rule->re, cursor, 1, &m, cursor == in ? 0 : REG_NOTBOL) != 0 || m.rm_eo == m.rm_so) {
+            size_t rest = strlen(cursor);
+            if (pos + rest >= out_max) rest = out_max - pos - 1;
+            memcpy(out + pos, cursor, rest);
+            pos += rest;
             break;
         }
+        size_t prefix = (size_t)m.rm_so;
+        if (pos + prefix >= out_max) prefix = out_max - pos - 1;
+        memcpy(out + pos, cursor, prefix);
+        pos += prefix;
+        if (pos + repl_len < out_max) {
+            memcpy(out + pos, rule->replacement, repl_len);
+            pos += repl_len;
+        }
+        cursor += m.rm_eo;
     }
+    out[pos] = '\0';
+}
 
-    out_str[out_max - 1] = '\0';
-    regfree(&re);
+// Runs all rules in order, ping-ponging between two work buffers.
+static void apply_all_rules(const char *input, char *output, size_t max_len) {
+    pthread_once(&s_rules_once, compile_rules);
+    static __thread char buf_a[REDACT_WORK_MAX], buf_b[REDACT_WORK_MAX];
+    snprintf(buf_a, sizeof(buf_a), "%s", input);
+    char *src = buf_a, *dst = buf_b;
+    for (size_t i = 0; i < RULE_COUNT; i++) {
+        apply_rule(&s_rules[i], src, dst, REDACT_WORK_MAX);
+        char *tmp = src; src = dst; dst = tmp;
+    }
+    snprintf(output, max_len, "%s", src);
 }
 
 void redact_sensitive_data(const char *input, char *output, size_t max_len) {
     if (!input || !output || max_len == 0) return;
+    apply_all_rules(input, output, max_len);
+}
 
-    char stage1[1024];
-    char stage2[1024];
+// A key printed over many lines: the log is read one line at a time, so we
+// remember "inside a key" between lines. Every line from BEGIN to END is hidden.
+int redact_line_stateful(const char *input, char *output, size_t max_len, RedactState *state) {
+    if (!input || !output || max_len == 0 || !state) return 0;
+    const char *begin = strstr(input, "-----BEGIN ");
+    const char *end = strstr(input, "-----END ");
+    bool begin_is_key = begin && strstr(begin, "PRIVATE KEY-----");
+    bool end_is_key = end && strstr(end, "PRIVATE KEY-----");
 
-    // Stage 1: Strip Private Keys
-    // Matches standard PEM private key blocks: -----BEGIN ... PRIVATE KEY----- ... -----END ... PRIVATE KEY-----
-    const char *key_pattern = "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[^-]*-----END [A-Z0-9 ]*PRIVATE KEY-----";
-    apply_regex_redaction(input, stage1, sizeof(stage1), key_pattern, REG_EXTENDED, "<REDACTED>");
-
-    // Stage 2: Strip Passwords in cleartext
-    // Matches password=xyz, password: xyz, pwd=xyz, passwd:xyz, etc.
-    const char *pwd_pattern = "(password|passwd|pwd)[[:space:]]*[=:][[:space:]]*[^[:space:];,]+";
-    apply_regex_redaction(stage1, stage2, sizeof(stage2), pwd_pattern, REG_EXTENDED | REG_ICASE, "<REDACTED>");
-
-    // Stage 3: Strip JSON Web Tokens (JWT)
-    // Matches base64url encoded tokens eyJ...
-    const char *jwt_pattern = "eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]+";
-    apply_regex_redaction(stage2, output, max_len, jwt_pattern, REG_EXTENDED, "<REDACTED>");
+    if (state->in_key) {
+        if (end_is_key) state->in_key = false;
+        snprintf(output, max_len, "<REDACTED>");
+        return REDACT_CHANGED | REDACT_CONTINUATION;
+    }
+    if (begin_is_key && !end_is_key) {
+        // Key starts here and ends on a later line: keep the text before it.
+        char head[REDACT_WORK_MAX];
+        size_t n = (size_t)(begin - input);
+        if (n >= sizeof(head)) n = sizeof(head) - 1;
+        memcpy(head, input, n);
+        head[n] = '\0';
+        char shown[REDACT_WORK_MAX];
+        apply_all_rules(head, shown, sizeof(shown));
+        snprintf(output, max_len, "%s<REDACTED>", shown);
+        state->in_key = true;
+        return REDACT_CHANGED;
+    }
+    apply_all_rules(input, output, max_len);
+    return strcmp(input, output) != 0 ? REDACT_CHANGED : 0;
 }
 
 // True if text is a valid IPv4 or IPv6 address (checked by inet_pton, not by eye).
@@ -205,8 +252,16 @@ bool parse_log_line(const char *line, ParsedEvent *out) {
         return true;
     }
 
-    if (from_sudo && (strstr(msg, "authentication failure") || strstr(msg, "FAILED SU"))) {
+    if (from_sudo && (strstr(msg, "authentication failure") || strstr(msg, "FAILED SU") ||
+                      strstr(msg, "incorrect password attempt") || strstr(msg, "NOT in sudoers"))) {
         out->kind = EVT_SUDO_AUTH_FAILURE;
+        // "alice : 3 incorrect password attempts ; ..." and "bob : user NOT in sudoers ; ..."
+        // start with the name of the user who ran sudo.
+        const char *colon = strstr(msg, " : ");
+        if (colon && colon > msg && (size_t)(colon - msg) < sizeof(out->user) && !memchr(msg, ' ', (size_t)(colon - msg))) {
+            memcpy(out->user, msg, (size_t)(colon - msg));
+            out->user[colon - msg] = '\0';
+        }
         // " user=" with a leading space so "ruser=" does not match.
         const char *user = strstr(msg, " user=");
         if (user) copy_field_value(user + strlen(" user="), out->user, sizeof(out->user));
@@ -223,58 +278,47 @@ bool parse_log_line(const char *line, ParsedEvent *out) {
     return false;
 }
 
+// Thresholds shared by all watchers in this process (set before watcher_start).
+static TrackerConfig s_tracker_cfg = { .window_s = 60, .warn = 5, .crit = 20, .quiet_s = 300 };
+static Tracker s_tracker;
+static RedactState s_redact_state;
+
+void watcher_set_thresholds(int window_s, int warn, int crit) {
+    if (window_s > 0) s_tracker_cfg.window_s = window_s;
+    if (warn > 0) s_tracker_cfg.warn = warn;
+    if (crit > 0) s_tracker_cfg.crit = crit;
+}
+
+// One complete log line in; zero or one incident update out.
 static void parse_and_process_line(const char *line) {
-    static int incident_counter = 1;
-    // shortcut: one global counter for all IPs that never resets (known issue I1), fixed in a later stage
-    static int ssh_fail_freq = 0;
-    static time_t first_ssh_time = 0;
+    // 1. Redact first. Everything after this point only ever sees the redacted text.
+    char redacted[INCIDENT_LINE_LEN];
+    int flags = redact_line_stateful(line, redacted, sizeof(redacted), &s_redact_state);
+    if (flags & REDACT_CONTINUATION) return;      // inside a multi-line key: hidden, not counted again
 
+    // 2. Is it a security event? The ORIGINAL line is parsed (the secret is not part of the fields we read).
     ParsedEvent ev;
-    if (!parse_log_line(line, &ev)) return;
-
-    const char *user = ev.user;
-    const char *ip = ev.ip;
-    char category[64];
-    IncidentSeverity sev;
-
-    if (ev.kind == EVT_SSH_FAILED_PASSWORD) {
-        ssh_fail_freq++;
-        if (first_ssh_time == 0) first_ssh_time = time(NULL);
-        snprintf(category, sizeof(category), "SSH Brute Force");
-        if (ssh_fail_freq > 20) {
-            sev = SEV_CRIT;
-        } else if (ssh_fail_freq > 5) {
-            sev = SEV_WARN;
-        } else {
-            sev = SEV_INFO;
-        }
+    const char *category, *ip, *user;
+    if (parse_log_line(line, &ev)) {
+        category = ev.kind == EVT_SSH_FAILED_PASSWORD ? CAT_SSH_GUESSING : CAT_SUDO_MISUSE;
+        ip = ev.ip;
+        user = ev.user;
+    } else if (flags & REDACT_CHANGED) {
+        // Any other line that had a secret in it: a password or key written to a log.
+        category = CAT_LEAKED_PASSWORD;
+        ip = "unknown";
+        user = "unknown";
     } else {
-        snprintf(category, sizeof(category), "Privilege Escalation Attempt");
-        sev = SEV_WARN;
+        return;
     }
 
-    {
-        Incident inc;
-        memset(&inc, 0, sizeof(inc));
+    // 3. Count per source in the time window, group into one incident.
+    Incident inc;
+    if (!tracker_record(&s_tracker, &s_tracker_cfg, category, ip, user, redacted, time(NULL), &inc)) return;
 
-        time_t now = time(NULL);
-        snprintf(inc.incident_id, sizeof(inc.incident_id), "SEC-%ld-%03d", (long)now, incident_counter++);
-        snprintf(inc.category, sizeof(inc.category), "%s", category);
-        snprintf(inc.source_ip, sizeof(inc.source_ip), "%s", ip);
-        snprintf(inc.target_user, sizeof(inc.target_user), "%s", user);
-        inc.frequency_count = ssh_fail_freq > 0 ? ssh_fail_freq : 1;
-        inc.first_seen = first_ssh_time > 0 ? first_ssh_time : now;
-        inc.last_seen = now;
-        inc.severity = sev;
-
-        // Apply Redaction Engine to raw_log_excerpt before storage/transmission
-        redact_sensitive_data(line, inc.raw_log_excerpt, sizeof(inc.raw_log_excerpt));
-
-        // Persist to SQLite3 database
-        grit_db_save_incident(&inc, NULL);
-
-        notify_incident(&inc);
-    }
+    // 4. Save, then tell listeners.
+    grit_db_save_incident(&inc);
+    notify_incident(&inc);
 }
 
 // Longest log line we parse. A longer line is dropped whole, never split in two.
@@ -464,6 +508,8 @@ int watcher_start(WatcherContext *ctx) {
     ssize_t s = read(ctx->event_fd, &flush_val, sizeof(flush_val));
     (void)s;
 
+    tracker_init(&s_tracker);
+    memset(&s_redact_state, 0, sizeof(s_redact_state));
     atomic_store(&ctx->is_running, true);
 
     int rc = pthread_create(&ctx->thread_id, NULL, watcher_thread_func, ctx);

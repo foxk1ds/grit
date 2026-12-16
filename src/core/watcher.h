@@ -27,6 +27,20 @@ void watcher_destroy(WatcherContext *ctx);
 // Strips private keys, cleartext passwords, and JWTs, replacing with <REDACTED>
 void redact_sensitive_data(const char *input, char *output, size_t max_len);
 
+// For reading a log line by line: remembers whether we are inside a multi-line private key.
+typedef struct {
+    bool in_key;
+} RedactState;
+
+#define REDACT_CHANGED      1   // something was hidden in this line
+#define REDACT_CONTINUATION 2   // line is inside a key that started on an earlier line
+
+// Redacts one line. Returns a bit mask of REDACT_CHANGED / REDACT_CONTINUATION.
+int redact_line_stateful(const char *input, char *output, size_t max_len, RedactState *state);
+
+// Counting window and thresholds. Defaults: 60 s window, warning at 5, critical at 20.
+void watcher_set_thresholds(int window_s, int warn, int crit);
+
 // Log analysis callback signature
 typedef enum {
     EVT_NONE = 0,

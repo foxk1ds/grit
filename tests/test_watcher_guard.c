@@ -124,7 +124,7 @@ static void test_watcher_lifecycle_and_interrupt(void) {
     usleep(100000);
 
     assert(g_incidents_received >= 1);
-    assert(strcmp(g_last_incident.category, "SSH Brute Force") == 0);
+    assert(strcmp(g_last_incident.category, CAT_SSH_GUESSING) == 0);
     assert(strcmp(g_last_incident.source_ip, "10.10.14.5") == 0);
     assert(strcmp(g_last_incident.target_user, "hacker") == 0);
     printf("  [PASS] Inotify detected log modification and parsed incident\n");
@@ -135,7 +135,7 @@ static void test_watcher_lifecycle_and_interrupt(void) {
     fprintf(append_file, "Dec 16 10:00:01 host sudo: pam_unix(sudo:auth): authentication failure; logname=alice uid=1001 euid=0 tty=/dev/pts/1 ruser=alice rhost= user=root password=VictimPassword!\n");
     fclose(append_file);
     usleep(100000);
-    assert(strcmp(g_last_incident.category, "Privilege Escalation Attempt") == 0);
+    assert(strcmp(g_last_incident.category, CAT_SUDO_MISUSE) == 0);
     assert(strstr(g_last_incident.raw_log_excerpt, "<REDACTED>") != NULL);
     assert(strstr(g_last_incident.raw_log_excerpt, "VictimPassword!") == NULL);
     printf("  [PASS] Incident excerpt is redacted before storage\n");

@@ -2,59 +2,34 @@
 #define GRIT_DB_DB_H
 
 #include <stdbool.h>
-#include <stddef.h>
-#include <time.h>
 #include "core/types.h"
 
-typedef struct {
-    char sender[16];   // "user" or "mentor"
-    char content[2048];
-    time_t timestamp;
-} ChatMessage;
+/*
+ * Grit's database (schema version 1, see schema.sql).
+ * Grit is the only writer of: incidents, incident_lines, meta.
+ * Thread safe: every call takes one lock and uses short transactions.
+ */
 
-typedef struct {
-    char skill_name[64];
-    int xp;
-    int level;
-} SkillNode;
+#define GRIT_DB_VERSION 1
 
 /*
- * Database Lifecycle
- * Initializes XDG paths (~/.local/share/grit/grit.db), applies pragmas,
- * and runs migrations idempotently.
+ * Opens (or creates) the database. Path order: argument, $GRIT_DB,
+ * $XDG_DATA_HOME/grit/grit.db, ~/.local/share/grit/grit.db.
+ * Waits up to 5 s for a busy database. Refuses a database of an old or unknown
+ * version without changing it; grit_db_last_error() says why.
  */
 bool grit_db_init(const char *custom_path);
 void grit_db_close(void);
+const char *grit_db_last_error(void);
 
 /*
- * Incident & Mentor Storage
- * Persists Incident record and associated MentorResponse session/commands.
+ * Inserts the incident, or updates it if the id exists, and replaces its
+ * evidence lines, in one transaction. Sets incident->rev to the new revision
+ * (one higher than any before), which is how the web app finds what changed.
  */
-bool grit_db_save_incident(const Incident *incident, const MentorResponse *response);
+bool grit_db_save_incident(Incident *incident);
 
-/*
- * Loads recent incidents. Caller must free(*out_incidents).
- */
-bool grit_db_load_recent_incidents(Incident **out_incidents, size_t *out_count, size_t limit);
-
-/*
- * Multi-turn Chat Storage
- */
-bool grit_db_save_chat_message(const char *incident_id, const char *sender, const char *message);
-
-/*
- * Loads conversation history. Caller must free(*out_messages).
- */
-bool grit_db_load_chat_history(const char *incident_id, ChatMessage **out_messages, size_t *out_count);
-
-/*
- * Skill Tree Progression
- */
-bool grit_db_add_skill_xp(const char *skill_name, int xp_delta);
-
-/*
- * Retrieves all skill nodes. Caller must free(*out_skills).
- */
-bool grit_db_get_skill_tree(SkillNode **out_skills, size_t *out_count);
+// Writes a row in `meta` (used for the heartbeat).
+bool grit_db_set_meta(const char *key, const char *value);
 
 #endif // GRIT_DB_DB_H

@@ -1,56 +1,69 @@
--- Grit SQLite3 Relational Database Schema
+-- Grit database, schema version 1.
+-- Source of truth for the tables. db.c embeds an identical copy (tests/test_db.c checks they match).
+-- One writer per table:
+--   Grit:       incidents, incident_lines, meta
+--   web server: simulation_runs, attempts, skills, explanations
 
-PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
-PRAGMA synchronous = NORMAL;
+PRAGMA user_version = 1;
 
-CREATE TABLE IF NOT EXISTS incidents (
-    id TEXT PRIMARY KEY,
-    timestamp INTEGER NOT NULL,
-    severity INTEGER NOT NULL,
-    raw_log TEXT NOT NULL,
-    source_path TEXT NOT NULL,
-    resolved INTEGER DEFAULT 0
+-- One row per (category, source_ip) burst. Repeats raise count instead of adding rows.
+CREATE TABLE incidents (
+  id          TEXT PRIMARY KEY,
+  rev         INTEGER NOT NULL UNIQUE,
+  category    TEXT NOT NULL,
+  source_ip   TEXT NOT NULL,
+  target_user TEXT NOT NULL,
+  count       INTEGER NOT NULL,
+  first_seen  INTEGER NOT NULL,
+  last_seen   INTEGER NOT NULL,
+  severity    INTEGER NOT NULL CHECK (severity IN (0,1,2))
+);
+CREATE INDEX incidents_rev ON incidents(rev);
+
+-- Redacted evidence, numbered, so feedback can say "line 3".
+CREATE TABLE incident_lines (
+  incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+  line_no     INTEGER NOT NULL,
+  text        TEXT NOT NULL,
+  PRIMARY KEY (incident_id, line_no)
 );
 
-CREATE TABLE IF NOT EXISTS mentor_sessions (
-    id TEXT PRIMARY KEY,
-    incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
-    summary TEXT NOT NULL,
-    diagnostic_question TEXT NOT NULL,
-    created_at INTEGER NOT NULL
+-- schema_version, grit_heartbeat (unix ms, written every 2 s).
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+CREATE TABLE simulation_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  scenario_id TEXT NOT NULL,
+  started_at  INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS mentor_commands (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    session_id TEXT NOT NULL REFERENCES mentor_sessions(id) ON DELETE CASCADE,
-    command TEXT NOT NULL,
-    safety_level INTEGER NOT NULL,
-    purpose TEXT NOT NULL
+CREATE TABLE attempts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  scenario_id TEXT NOT NULL,
+  incident_id TEXT REFERENCES incidents(id) ON DELETE SET NULL,
+  answer TEXT NOT NULL,
+  type_correct INTEGER NOT NULL,
+  evidence_correct INTEGER NOT NULL,
+  action_correct INTEGER NOT NULL,
+  hint_count INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS chat_messages (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
-    sender TEXT NOT NULL CHECK(sender IN ('user', 'mentor')),
-    content TEXT NOT NULL,
-    timestamp INTEGER NOT NULL
+CREATE TABLE skills (
+  skill TEXT PRIMARY KEY,
+  score REAL NOT NULL DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_seen_at INTEGER
 );
 
-CREATE TABLE IF NOT EXISTS user_skills (
-    skill_name TEXT PRIMARY KEY,
-    xp INTEGER NOT NULL DEFAULT 0,
-    level INTEGER GENERATED ALWAYS AS (xp / 100) VIRTUAL
+CREATE TABLE explanations (
+  attempt_id INTEGER PRIMARY KEY REFERENCES attempts(id) ON DELETE CASCADE,
+  model_name TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('model','fallback')),
+  text TEXT NOT NULL,
+  latency_ms INTEGER
 );
 
--- Seed initial GLOBAL incident for general conversation
-INSERT OR IGNORE INTO incidents (id, timestamp, severity, raw_log, source_path, resolved) VALUES
-    ('GLOBAL', 0, 0, 'Global Conversation Stream', 'system', 1);
-
--- Seed initial skill tree nodes if empty
-INSERT OR IGNORE INTO user_skills (skill_name, xp) VALUES
-    ('Brute Force Triage', 120),
-    ('Privilege Escalation', 60),
-    ('Credential Hygiene', 180),
-    ('Network Auditing', 90),
-    ('Firewall Hardening', 40);
+INSERT INTO meta (key, value) VALUES ('schema_version', '1');
+INSERT INTO skills (skill) VALUES ('ssh_password_guessing'), ('sudo_misuse'), ('leaked_password');
