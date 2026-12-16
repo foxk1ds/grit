@@ -7,3 +7,4 @@ The team reviews every change and must be able to explain it. Training and evalu
 |---|---|---|---|
 | 2026-12-16 | Audit of Grit and web-llm (read-only); wrote failing tests, then fixes for B2 (log tail), B3 (command guard), B4 (SSH parsing) | `src/core/watcher.*`, `src/mentor/command_guard.*`, `tests/test_watcher_tail.c`, `tests/test_log_parser.c`, `tests/test_command_guard.c` | pending |
 | 2026-12-16 | Chose and documented the web-llm base for B1 | `web-llm/docs/B1-merge-decision.md` | pending |
+| 2026-12-16 | Stage 2: proposed schema and API (team approved); wrote tracker, redaction, schema v1 and DB code in C, the web routes, SSE stream, security checks, starter scenarios, tests, and the live page | `src/core/tracker.*`, `src/core/watcher.c`, `src/db/*`, `src/main.c`, `tests/*`, web-llm `lib/mentor/*`, `app/api/*`, `app/mentor/page.tsx`, `data/scenarios.json` | pending |
