@@ -136,7 +136,7 @@ bool grit_db_init(const char *custom_path) {
 
     sqlite3 *db = NULL;
     if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL) != SQLITE_OK) {
-        set_error("cannot open database %s", path, 0);
+        set_error("cannot open database %.400s", path, 0);
         sqlite3_close(db);
         pthread_mutex_unlock(&s_db_mutex);
         return false;
@@ -158,7 +158,7 @@ bool grit_db_init(const char *custom_path) {
         }
     } else if (version == 0) {
         // Tables from before schema versioning (the old Grit layout). Never touch them.
-        set_error("old Grit database at %s: move it aside and start again (its data is not used any more)", path, 0);
+        set_error("old Grit database at %.400s: move it aside and start again (its data is not used any more)", path, 0);
         sqlite3_close(db);
         pthread_mutex_unlock(&s_db_mutex);
         return false;

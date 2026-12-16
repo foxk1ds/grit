@@ -10,7 +10,7 @@ CC="${CC:-gcc}"
 # Needs libsqlite3 headers: Debian/Ubuntu `apt install libsqlite3-dev`, Arch `pacman -S sqlite`.
 # C23 needs a recent compiler. If your gcc rejects -std=c23, run: STD=gnu2x ./run.sh test
 STD="${STD:-c23}"
-FLAGS=(-std="$STD" -Wall -Wextra -Wpedantic -pthread -Isrc)
+FLAGS=(-std="$STD" -O2 -Wall -Wextra -Wpedantic -pthread -Isrc)   # -O2 on purpose: some warnings only appear when optimizing
 CORE=(src/core/watcher.c src/core/tracker.c src/db/db.c)
 
 build() {
