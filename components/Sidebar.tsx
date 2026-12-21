@@ -1,6 +1,7 @@
 'use client';
 
-import { MessageSquare, Settings2, SquarePen, Trash2, X } from 'lucide-react';
+import Link from 'next/link';
+import { MessageSquare, Settings2, ShieldAlert, SquarePen, Trash2, X } from 'lucide-react';
 import { formatRelativeTime } from '@/lib/format';
 import type { ChatSession } from '@/types';
 
@@ -148,6 +149,13 @@ export default function Sidebar({
 
         {/* 3. Settings Button Pinned at the Bottom */}
         <div className="shrink-0 border-t border-border p-2 bg-panel">
+          <Link
+            href="/mentor"
+            className="focus-ring flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <ShieldAlert className="h-4 w-4" />
+            <span>Grit Mentor</span>
+          </Link>
           <button
             type="button"
             onClick={onOpenSettings}

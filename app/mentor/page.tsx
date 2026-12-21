@@ -1,36 +1,36 @@
 'use client';
 
-// Stage 2 page: incidents appear here by themselves. Plain on purpose; Stage 3 builds the real screen.
+// The one demo screen: Grit status, attack buttons, live incidents, and the mentor panel (Stage 4).
 // All log text is rendered as React text children (escaped), never as HTML.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Radio, ShieldCheck, TriangleAlert } from 'lucide-react';
+import type { Incident } from '@/lib/mentor/db';
+import { loadSettings, saveSettings } from '@/lib/storage';
+import AttackSidebar, { type ScenarioButton } from '@/components/mentor/AttackSidebar';
+import IncidentCard from '@/components/mentor/IncidentCard';
+import MentorPanel from '@/components/mentor/MentorPanel';
 
-interface Incident {
-  id: string;
-  rev: number;
-  category: string;
-  source_ip: string;
-  target_user: string;
-  count: number;
-  first_seen: number;
-  last_seen: number;
-  severity: number;
-  lines: string[];
-}
-interface ScenarioButton { id: string; title: string; skill: string }
 interface Health { grit_alive: boolean; log_path: string }
-
-const SEVERITY = ['INFO', 'WARNING', 'CRITICAL'];
-const SEVERITY_STYLE = ['border-sky-400 text-sky-300', 'border-amber-400 text-amber-300', 'border-red-400 text-red-300'];
-const clock = (s: number) => new Date(s * 1000).toLocaleTimeString();
 
 export default function MentorPage() {
   const [incidents, setIncidents] = useState<Map<string, Incident>>(new Map());
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [scenarios, setScenarios] = useState<ScenarioButton[]>([]);
   const [streamUp, setStreamUp] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const loaded = useRef(false);
+  const [dark, setDark] = useState(true);
+
+  useEffect(() => setDark(document.documentElement.classList.contains('dark')), []);
+
+  function toggleTheme() {
+    const next = !dark;
+    setDark(next);
+    document.documentElement.classList.toggle('dark', next);
+    document.documentElement.style.colorScheme = next ? 'dark' : 'light';
+    saveSettings({ ...loadSettings(), theme: next ? 'dark' : 'light' }); // shared with the chat page
+  }
 
   // Live incidents.
   useEffect(() => {
@@ -53,11 +53,10 @@ export default function MentorPage() {
         const body = await r.json();
         if (stop) return;
         if (r.ok) { setHealth(body as Health); setProblem(null); }
-        else setProblem(body?.error?.message ?? 'The server could not read the database.');
+        else { setHealth(null); setProblem(body?.error?.message ?? 'The server could not read the database.'); }
       } catch {
-        if (!stop) setProblem('Cannot reach the web server.');
+        if (!stop) { setHealth(null); setProblem('Cannot reach the web server. Is the app still running?'); }
       }
-      loaded.current = true;
     }
     void poll();
     const t = setInterval(poll, 2000);
@@ -81,51 +80,68 @@ export default function MentorPage() {
   }
 
   const list = [...incidents.values()].sort((a, b) => b.rev - a.rev);
+  const selected = (selectedId && incidents.get(selectedId)) || null;
+  const critical = list.filter((i) => i.severity === 2).length;
+  const online = !problem && health?.grit_alive === true;
+  const offline = problem !== null || health?.grit_alive === false;
 
   return (
-    <main className="min-h-screen bg-neutral-950 p-6 text-neutral-100">
-      <h1 className="text-2xl font-semibold">Grit: incidents</h1>
-      <p className="mt-1 text-sm text-neutral-400" role="status">
-        Watcher:{' '}
-        {problem ? 'unknown' : !health ? 'checking…' : health.grit_alive ? 'online' : 'OFFLINE (start Grit)'}
-        {' · '}Live feed: {streamUp ? 'connected' : 'reconnecting…'}
-        {health ? ` · Log: ${health.log_path}` : ''}
-      </p>
-      {problem && <p className="mt-3 rounded border border-red-400 p-3 text-red-300" role="alert">{problem}</p>}
+    <div className="flex h-full flex-col overflow-y-auto bg-app md:flex-row md:overflow-hidden">
+      <AttackSidebar scenarios={scenarios} busy={busy} disabled={!online} onStart={(id) => void start(id)} dark={dark} onToggleTheme={toggleTheme} />
 
-      <div className="mt-4 flex flex-wrap gap-2">
-        {scenarios.map((s) => (
-          <button key={s.id} type="button" disabled={busy !== null || !!problem}
-            onClick={() => void start(s.id)}
-            className="rounded border border-neutral-500 px-3 py-2 text-sm hover:bg-neutral-800 disabled:opacity-50">
-            {busy === s.id ? 'Starting…' : `Start attack: ${s.title}`}
-          </button>
-        ))}
-      </div>
+      <main className="flex min-w-0 flex-1 flex-col md:min-h-0">
+        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4">
+          <h1 className="text-sm font-semibold text-foreground">Incidents</h1>
+          <span className="pill">{list.length} total{critical ? ` · ${critical} critical` : ''}</span>
+          <div className="ml-auto flex items-center gap-3 text-[11px]" role="status" aria-live="polite">
+            <span className="hidden items-center gap-1.5 text-muted-foreground sm:flex" title="Live feed from the web server">
+              <Radio className={`h-3.5 w-3.5 ${streamUp ? '' : 'animate-pulse'}`} aria-hidden />
+              {streamUp ? 'Live' : 'Reconnecting…'}
+            </span>
+            <span
+              className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-medium ${
+                online ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                  : offline ? 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300'
+                    : 'border-border text-muted-foreground'
+              }`}
+              title={health ? `Watching ${health.log_path}` : undefined}
+            >
+              <span className={`h-2 w-2 rounded-full ${online ? 'bg-emerald-500' : offline ? 'bg-red-500' : 'animate-pulse bg-zinc-400'}`} aria-hidden />
+              {online ? 'Grit online' : offline ? 'Grit offline' : 'Checking…'}
+            </span>
+          </div>
+        </header>
 
-      {list.length === 0 && !problem && (
-        <p className="mt-8 text-neutral-400">No incidents yet. Press a Start attack button.</p>
-      )}
+        <div className="flex flex-1 flex-col md:min-h-0 md:overflow-y-auto lg:flex-row lg:overflow-hidden">
+          <div className="thin-scrollbar p-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+            {offline && (
+              <div role="alert" className="mb-4 flex gap-3 rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-800 dark:text-red-200">
+                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                <div>
+                  <p className="font-medium">{problem ? 'Something is wrong' : 'Grit is not running'}</p>
+                  <p className="mt-0.5 text-xs opacity-90">{problem ?? 'Attacks will not be detected. Start everything with: npm run app'}</p>
+                </div>
+              </div>
+            )}
 
-      <ul className="mt-6 space-y-4" aria-live="polite">
-        {list.map((inc) => (
-          <li key={inc.id} className={`rounded border-l-4 bg-neutral-900 p-4 ${SEVERITY_STYLE[inc.severity] ?? SEVERITY_STYLE[0]}`}>
-            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-              <strong>{SEVERITY[inc.severity] ?? 'INFO'}</strong>
-              <span className="text-neutral-100">{inc.category}</span>
-              <span className="text-neutral-300">from {inc.source_ip}</span>
-              <span className="text-neutral-300">user {inc.target_user}</span>
-              <span className="text-neutral-300">{inc.count} attempt{inc.count === 1 ? '' : 's'}</span>
-              <span className="text-neutral-500">{clock(inc.first_seen)} – {clock(inc.last_seen)}</span>
-            </div>
-            <ol className="mt-3 space-y-1 font-mono text-xs text-neutral-200">
-              {inc.lines.map((l, i) => (
-                <li key={i}><span className="mr-2 text-neutral-500">{i + 1}</span>{l}</li>
-              ))}
-            </ol>
-          </li>
-        ))}
-      </ul>
-    </main>
+            {list.length === 0 ? (
+              <div className="flex h-full min-h-[240px] flex-col items-center justify-center text-center">
+                <ShieldCheck className="h-8 w-8 text-muted-foreground" aria-hidden />
+                <p className="mt-3 text-sm font-medium text-foreground">No incidents yet</p>
+                <p className="mt-1 max-w-xs text-xs text-muted-foreground">Press an attack button. Grit will spot it in the log and it will appear here.</p>
+              </div>
+            ) : (
+              <ul className="space-y-2" aria-label="Incidents, newest first">
+                {list.map((inc) => (
+                  <IncidentCard key={inc.id} incident={inc} selected={inc.id === selectedId} onSelect={setSelectedId} />
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <MentorPanel incident={selected} />
+        </div>
+      </main>
+    </div>
   );
 }
