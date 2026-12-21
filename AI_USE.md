@@ -11,3 +11,4 @@ The team reviews every change and must be able to explain it. Training and evalu
 | 2026-12-21 | Stage 3 audit (read-only) of both repositories; launch options proposed, team chose the Node launcher | — | pending |
 | 2026-12-21 | Stage 3-B: removed `run.sh` (CMake runs all tests; asserts kept in Release); wrote the launcher `npm run app` with old-database check, menu entry, and its test | `CMakeLists.txt`, web-llm `scripts/grit-mentor.mjs`, `lib/mentor/db.ts`, `tests/db-stream.test.ts`, `package.json` | pending |
 | 2026-12-21 | Stage 3-C: removed Agent mode (I5) and added the local-only check to chat/models; designed and wrote the one-screen mentor UI | web-llm `app/mentor/page.tsx`, `components/mentor/*`, `app/api/chat`, `app/api/models`, chat components | pending |
+| 2026-12-21 | Renamed the web app and launcher to Grit (team request) | web-llm `scripts/grit.mjs`, `package.json`, `app/layout.tsx`, `components/*` | pending |
