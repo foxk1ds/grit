@@ -3,7 +3,7 @@
 // One writer per table: the web server writes simulation_runs (and later attempts, skills,
 // explanations). It never writes incidents, incident_lines or meta.
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync } from 'node:fs';
+import { existsSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
 
 export const SCHEMA_VERSION = 1;
@@ -67,6 +67,33 @@ export function openDb(path: string = dbPath()): DatabaseSync {
     );
   }
   return db;
+}
+
+// Why Grit would refuse this file, or null if Grit can use it (missing, empty, or the current version).
+// Opens read-only and changes nothing. Used by the launcher before it starts Grit.
+export function staleDbReason(path: string = dbPath()): string | null {
+  if (!existsSync(path)) return null;
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const version = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+    const tables = Number((db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").get() as { n: number }).n);
+    if (version === SCHEMA_VERSION || (version === 0 && tables === 0)) return null;
+    return version === 0
+      ? `${path} is a database from an older Grit (before schema versions).`
+      : `${path} has schema version ${version}; this Grit needs version ${SCHEMA_VERSION}.`;
+  } finally {
+    db.close();
+  }
+}
+
+// Renames the database and its WAL/SHM files to <name>.old-<stamp>, never deletes. Returns the new name.
+export function moveDbAside(path: string, now: Date = new Date()): string {
+  const stamp = now.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+  const target = `${path}.old-${stamp}`;
+  if (existsSync(target)) throw new Error(`${target} already exists`);
+  renameSync(path, target);
+  for (const ext of ['-wal', '-shm']) if (existsSync(path + ext)) renameSync(path + ext, target + ext);
+  return target;
 }
 
 // One shared connection per server process (kept across hot reloads in development).

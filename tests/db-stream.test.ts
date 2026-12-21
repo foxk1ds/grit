@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openDb, DbUnavailableError, listIncidents, incidentsSince, health, insertSimulationRun, maxRev, dbPath } from '../lib/mentor/db.ts';
+import { openDb, DbUnavailableError, listIncidents, incidentsSince, health, insertSimulationRun, maxRev, dbPath, staleDbReason, moveDbAside } from '../lib/mentor/db.ts';
 import { incidentEvents, parseCursor } from '../lib/mentor/stream.ts';
 import { appendLines } from '../lib/mentor/simulate.ts';
 
@@ -29,6 +29,22 @@ test('missing database gives a clear error and is not created', () => {
   const p = join(dir, 'nope.db');
   assert.throws(() => openDb(p), (e: unknown) => e instanceof DbUnavailableError && e.code === 'DB_MISSING' && /Start Grit first/.test(e.message));
   assert.throws(() => openDb(p)); // still missing: nothing created it
+});
+test('launcher check: missing, empty and v1 databases are fine; old ones are reported and moved aside, not deleted', () => {
+  assert.equal(staleDbReason(join(dir, 'absent.db')), null);
+  const empty = join(dir, 'empty.db'); new DatabaseSync(empty).close();
+  assert.equal(staleDbReason(empty), null);
+  assert.equal(staleDbReason(freshDb().path), null);
+  const old = join(dir, 'old-launch.db');
+  const d = new DatabaseSync(old); d.exec('CREATE TABLE incidents (id TEXT)'); d.close();
+  writeFileSync(`${old}-wal`, '');
+  assert.match(staleDbReason(old) ?? '', /older Grit/);
+  const moved = moveDbAside(old, new Date('2026-12-21T10:20:30Z'));
+  assert.equal(moved, `${old}.old-20261221-102030`);
+  assert.ok(existsSync(moved) && existsSync(`${moved}-wal`) && !existsSync(old));
+  const future = join(dir, 'future-launch.db');
+  const f = new DatabaseSync(future); f.exec('PRAGMA user_version = 9'); f.close();
+  assert.match(staleDbReason(future) ?? '', /version 9/);
 });
 test('old or future schema versions are refused with a clear message', () => {
   const p = join(dir, 'old.db');
