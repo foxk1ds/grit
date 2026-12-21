@@ -39,7 +39,7 @@ export function parseScenarios(text: string): Scenario[] {
 
 let cache: Scenario[] | undefined;
 export function loadScenarios(file = join(process.cwd(), 'data', 'scenarios.json')): Scenario[] {
-  if (!cache) cache = parseScenarios(readFileSync(file, 'utf8'));
+  if (!cache) cache = parseScenarios(readFileSync(/*turbopackIgnore: true*/ file, 'utf8'));
   return cache;
 }
 

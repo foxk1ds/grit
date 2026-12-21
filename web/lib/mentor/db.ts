@@ -52,7 +52,7 @@ export function logPath(env: Env = process.env): string {
 
 export function openDb(path: string = dbPath()): DatabaseSync {
   // Never create the file: an empty database would hide "Grit has not run yet".
-  if (!existsSync(path)) {
+  if (!existsSync(/*turbopackIgnore: true*/ path)) {
     throw new DbUnavailableError('DB_MISSING', `Grit database not found at ${path}. Start Grit first.`);
   }
   const db = new DatabaseSync(path);
@@ -72,7 +72,7 @@ export function openDb(path: string = dbPath()): DatabaseSync {
 // Why Grit would refuse this file, or null if Grit can use it (missing, empty, or the current version).
 // Opens read-only and changes nothing. Used by the launcher before it starts Grit.
 export function staleDbReason(path: string = dbPath()): string | null {
-  if (!existsSync(path)) return null;
+  if (!existsSync(/*turbopackIgnore: true*/ path)) return null;
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     const version = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
