@@ -13,3 +13,4 @@ The team reviews every change and must be able to explain it. Training and evalu
 | 2026-12-21 | Stage 3-C: removed Agent mode (I5) and added the local-only check to chat/models; designed and wrote the one-screen mentor UI | web `app/mentor/page.tsx`, `components/mentor/*`, `app/api/chat`, `app/api/models`, chat components | pending |
 | 2026-12-21 | Renamed the web app and launcher to Grit (team request) | web `scripts/grit.mjs`, `package.json`, `app/layout.tsx`, `components/*` | pending |
 | 2026-12-21 | Moved the web app into `web/` (own git repository, ignored here) and renamed the remaining web-llm names to Grit (team request) | `.gitignore`, `docs/STAGE2-PROPOSAL.md`, web `scripts/grit.mjs`, `lib/storage.ts`, `app/layout.tsx`, `README.md` | pending |
+| 2026-12-21 | Merged the web app repository into `web/` with its full history (`git subtree add`, team request); old repository kept as `~/grit-web-backup` | `.gitignore`, `web/*` | pending |
