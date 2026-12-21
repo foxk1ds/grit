@@ -1,0 +1,54 @@
+{
+  "_note": "Starter scenarios written as plumbing for Stage 2. All names, addresses (documentation ranges) and secrets are invented. The team owns this file: edit titles, lines, evidence rules and safe actions, and have a second person check every technical claim. Templates: {ts} syslog time, {pid} process id, {host} host name.",
+  "scenarios": [
+    {
+      "id": "ssh_guess_1",
+      "skill": "ssh_password_guessing",
+      "title": "Many failed SSH logins from one address",
+      "difficulty": 1,
+      "correct_type": "ssh_password_guessing",
+      "evidence_rule": "Lines 1-6: repeated 'Failed password' for different user names from 203.0.113.42.",
+      "safe_actions": ["ufw deny from 203.0.113.42", "last -n 20"],
+      "delay_ms": 150,
+      "lines": [
+        "{ts} {host} sshd[{pid}]: Failed password for invalid user root from 203.0.113.42 port 49152 ssh2",
+        "{ts} {host} sshd[{pid}]: Failed password for invalid user ubuntu from 203.0.113.42 port 49153 ssh2",
+        "{ts} {host} sshd[{pid}]: Failed password for invalid user admin from 203.0.113.42 port 49154 ssh2",
+        "{ts} {host} sshd[{pid}]: Failed password for invalid user postgres from 203.0.113.42 port 49155 ssh2",
+        "{ts} {host} sshd[{pid}]: Failed password for invalid user deploy from 203.0.113.42 port 49156 ssh2",
+        "{ts} {host} sshd[{pid}]: Failed password for invalid user admin from 203.0.113.42 port 49157 ssh2"
+      ]
+    },
+    {
+      "id": "sudo_misuse_1",
+      "skill": "sudo_misuse",
+      "title": "A user keeps failing to use sudo",
+      "difficulty": 1,
+      "correct_type": "sudo_misuse",
+      "evidence_rule": "Lines 1-4: failed sudo authentication by user alice, ending with '3 incorrect password attempts' for COMMAND=/usr/bin/su.",
+      "safe_actions": ["last -n 20", "tail -n 50 /var/log/auth.log"],
+      "delay_ms": 150,
+      "lines": [
+        "{ts} {host} sudo[{pid}]: pam_unix(sudo:auth): authentication failure; logname=alice uid=1001 euid=0 tty=/dev/pts/1 ruser=alice rhost= user=alice",
+        "{ts} {host} sudo[{pid}]: pam_unix(sudo:auth): authentication failure; logname=alice uid=1001 euid=0 tty=/dev/pts/1 ruser=alice rhost= user=alice",
+        "{ts} {host} sudo[{pid}]: pam_unix(sudo:auth): authentication failure; logname=alice uid=1001 euid=0 tty=/dev/pts/1 ruser=alice rhost= user=alice",
+        "{ts} {host} sudo[{pid}]: alice : 3 incorrect password attempts ; TTY=pts/1 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/su"
+      ]
+    },
+    {
+      "id": "leaked_pw_1",
+      "skill": "leaked_password",
+      "title": "A service wrote secrets into its log",
+      "difficulty": 1,
+      "correct_type": "leaked_password",
+      "evidence_rule": "Lines 1-3: a password, an API key and a bearer token appear in clear text (shown redacted).",
+      "safe_actions": ["passwd -l carol"],
+      "delay_ms": 150,
+      "lines": [
+        "{ts} {host} webapp[{pid}]: login ok for user carol password=Winter2026Sunny! session 44",
+        "{ts} {host} webapp[{pid}]: debug config loaded api_key=AKIAFAKEFAKEFAKE0001 region=test",
+        "{ts} {host} webapp[{pid}]: Authorization: Bearer fakeheader.fakepayload.fakesig sent to https://api.example.test/v1"
+      ]
+    }
+  ]
+}
