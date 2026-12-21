@@ -12,11 +12,10 @@ interface Props {
   busy: string | null;
   disabled: boolean;
   onStart: (id: string) => void;
-  dark: boolean;
   onToggleTheme: () => void;
 }
 
-export default function AttackSidebar({ scenarios, busy, disabled, onStart, dark, onToggleTheme }: Props) {
+export default function AttackSidebar({ scenarios, busy, disabled, onStart, onToggleTheme }: Props) {
   return (
     <aside aria-label="Attack scenarios" className="flex shrink-0 flex-col border-b border-border bg-panel md:w-[260px] md:border-b-0 md:border-r">
       <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-4">
@@ -69,10 +68,12 @@ export default function AttackSidebar({ scenarios, busy, disabled, onStart, dark
         <button
           type="button"
           onClick={onToggleTheme}
-          aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'}
+          aria-label="Switch between light and dark theme"
           className="focus-ring rounded-lg px-3 py-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
-          {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          {/* The icon follows the <html class="dark"> switch through CSS, so no state is needed. */}
+          <Sun className="hidden h-4 w-4 dark:block" aria-hidden />
+          <Moon className="h-4 w-4 dark:hidden" aria-hidden />
         </button>
       </div>
     </aside>

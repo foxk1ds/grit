@@ -20,13 +20,8 @@ export default function MentorPage() {
   const [scenarios, setScenarios] = useState<ScenarioButton[]>([]);
   const [streamUp, setStreamUp] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [dark, setDark] = useState(true);
-
-  useEffect(() => setDark(document.documentElement.classList.contains('dark')), []);
-
   function toggleTheme() {
-    const next = !dark;
-    setDark(next);
+    const next = !document.documentElement.classList.contains('dark');
     document.documentElement.classList.toggle('dark', next);
     document.documentElement.style.colorScheme = next ? 'dark' : 'light';
     saveSettings({ ...loadSettings(), theme: next ? 'dark' : 'light' }); // shared with the chat page
@@ -87,7 +82,7 @@ export default function MentorPage() {
 
   return (
     <div className="flex h-full flex-col overflow-y-auto bg-app md:flex-row md:overflow-hidden">
-      <AttackSidebar scenarios={scenarios} busy={busy} disabled={!online} onStart={(id) => void start(id)} dark={dark} onToggleTheme={toggleTheme} />
+      <AttackSidebar scenarios={scenarios} busy={busy} disabled={!online} onStart={(id) => void start(id)} onToggleTheme={toggleTheme} />
 
       <main className="flex min-w-0 flex-1 flex-col md:min-h-0">
         <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4">
