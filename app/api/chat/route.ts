@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { forbidden, infoOf, isAllowedRequest } from '@/lib/mentor/security';
 import type { ApiErrorBody, ChatRequestBody } from '@/types';
 
 export const runtime = 'nodejs';
@@ -10,6 +11,7 @@ const OLLAMA_BASE_URL = process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434';
 const CONNECT_TIMEOUT_MS = 120_000;
 
 export async function POST(req: Request) {
+  if (!isAllowedRequest(infoOf(req))) return forbidden();
   let body: ChatRequestBody;
   try {
     body = (await req.json()) as ChatRequestBody;

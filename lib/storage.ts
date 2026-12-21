@@ -83,9 +83,6 @@ export const DEFAULT_SETTINGS: Settings = {
   selectedModel: null,
   systemPrompt: '',
   theme: 'system',
-  mode: 'chat',
-  workspace: null,
-  showJson: false,
 };
 
 export function loadSettings(): Settings {
@@ -100,9 +97,6 @@ export function loadSettings(): Settings {
       selectedModel: typeof raw.selectedModel === 'string' ? raw.selectedModel : DEFAULT_SETTINGS.selectedModel,
       systemPrompt: typeof raw.systemPrompt === 'string' ? raw.systemPrompt : DEFAULT_SETTINGS.systemPrompt,
       theme,
-      mode: raw.mode === 'agent' ? 'agent' : 'chat',
-      workspace: typeof raw.workspace === 'string' && raw.workspace ? raw.workspace : DEFAULT_SETTINGS.workspace,
-      showJson: raw.showJson === true,
     };
   } catch {
     return DEFAULT_SETTINGS;

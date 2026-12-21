@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { forbidden, infoOf, isAllowedRequest } from '@/lib/mentor/security';
 import type { ApiErrorBody, OllamaModel, OllamaTagsResponse } from '@/types';
 
 export const runtime = 'nodejs';
@@ -6,7 +7,8 @@ export const dynamic = 'force-dynamic';
 
 const OLLAMA_BASE_URL = process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434';
 
-export async function GET() {
+export async function GET(req: Request) {
+  if (!isAllowedRequest(infoOf(req))) return forbidden();
   let res: Response;
   try {
     res = await fetch(`${OLLAMA_BASE_URL}/api/tags`, {

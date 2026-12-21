@@ -14,7 +14,7 @@ import {
 import MessageBubble from './MessageBubble';
 import ChatInput from './ChatInput';
 import { shortenModelName } from '@/lib/format';
-import type { AgentMode, ChatSession, ConnectionState } from '@/types';
+import type { ChatSession, ConnectionState } from '@/types';
 
 const PIN_THRESHOLD_PX = 96;
 
@@ -33,8 +33,6 @@ interface ChatWindowProps {
   error: string | null;
   connection: ConnectionState;
   connectionMessage: string;
-  mode: AgentMode;
-  onModeChange: (mode: AgentMode) => void;
   onSend: (text: string) => void;
   onStop: () => void;
   onRegenerate: () => void;
@@ -44,9 +42,7 @@ interface ChatWindowProps {
   onOpenSidebar: () => void;
   hasSystemPrompt: boolean;
   onOpenSettings: () => void;
-  onDecideTool: (callId: string, approved: boolean) => void;
   onNewChat: () => void;
-  showJson: boolean;
 }
 
 export default function ChatWindow({
@@ -57,8 +53,6 @@ export default function ChatWindow({
   error,
   connection,
   connectionMessage,
-  mode,
-  onModeChange,
   onSend,
   onStop,
   onRegenerate,
@@ -68,9 +62,7 @@ export default function ChatWindow({
   onOpenSidebar,
   hasSystemPrompt,
   onOpenSettings,
-  onDecideTool,
   onNewChat,
-  showJson,
 }: ChatWindowProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(true);
@@ -132,7 +124,7 @@ export default function ChatWindow({
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col bg-app">
-      {/* Header: current model name, Chat/Agent segmented toggle, and connection status dot */}
+      {/* Header: current model name, and connection status dot */}
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-border px-4">
         {/* Left: Mobile menu & current model name */}
         <div className="flex items-center gap-3 min-w-0">
@@ -151,37 +143,6 @@ export default function ChatWindow({
           </div>
         </div>
 
-        {/* Center: Chat / Agent Segmented Toggle */}
-        <div
-          role="group"
-          aria-label="Mode"
-          className="flex items-center rounded-lg border border-border bg-muted/60 p-0.5 text-xs font-medium"
-        >
-          <button
-            type="button"
-            onClick={() => onModeChange('chat')}
-            aria-pressed={mode === 'chat'}
-            className={`rounded-md px-3 py-1 text-xs transition-colors ${
-              mode === 'chat'
-                ? 'bg-panel text-foreground shadow-xs border border-border'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            Chat
-          </button>
-          <button
-            type="button"
-            onClick={() => onModeChange('agent')}
-            aria-pressed={mode === 'agent'}
-            className={`rounded-md px-3 py-1 text-xs transition-colors ${
-              mode === 'agent'
-                ? 'bg-panel text-foreground shadow-xs border border-border'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            Agent
-          </button>
-        </div>
 
         {/* Right: Connection status dot & Clear button */}
         <div className="flex items-center gap-3 shrink-0">
@@ -304,8 +265,6 @@ export default function ChatWindow({
                       !streaming && index === lastIndex && message.role === 'assistant'
                     }
                     onRegenerate={onRegenerate}
-                    onDecideTool={onDecideTool}
-                    showJson={showJson}
                   />
                 ))}
               </div>

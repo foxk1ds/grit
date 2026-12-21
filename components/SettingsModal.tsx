@@ -13,14 +13,10 @@ interface SettingsModalProps {
   selectedModel: string | null;
   onSelectModel: (name: string) => void;
   onRefreshModels: () => void;
-  workspace: string | null;
-  onWorkspaceChange: (workspace: string | null) => void;
   systemPrompt: string;
   onSystemPromptChange: (prompt: string) => void;
   theme: ThemeMode;
   onThemeChange: (theme: ThemeMode) => void;
-  showJson?: boolean;
-  onShowJsonChange?: (show: boolean) => void;
 }
 
 export default function SettingsModal({
@@ -31,14 +27,10 @@ export default function SettingsModal({
   selectedModel,
   onSelectModel,
   onRefreshModels,
-  workspace,
-  onWorkspaceChange,
   systemPrompt,
   onSystemPromptChange,
   theme,
   onThemeChange,
-  showJson,
-  onShowJsonChange,
 }: SettingsModalProps) {
   const modalRef = useRef<HTMLDivElement>(null);
 
@@ -133,24 +125,6 @@ export default function SettingsModal({
             </p>
           </div>
 
-          {/* 2. Workspace folder */}
-          <div className="space-y-1.5">
-            <label htmlFor="settings-workspace" className="text-xs font-medium text-foreground">
-              Workspace folder
-            </label>
-            <input
-              id="settings-workspace"
-              type="text"
-              value={workspace ?? ''}
-              onChange={(e) => onWorkspaceChange(e.target.value.trim() ? e.target.value : null)}
-              placeholder="Defaults to the server's folder"
-              spellCheck={false}
-              className="focus-ring w-full rounded-lg border border-border bg-app px-3 py-2 text-xs font-mono text-foreground placeholder:font-sans placeholder:text-muted-foreground transition-colors"
-            />
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
-              Path used by Agent mode for read/write and file inspection. Blank means the server&apos;s folder.
-            </p>
-          </div>
 
           {/* 3. System prompt */}
           <div className="space-y-1.5">
@@ -207,32 +181,6 @@ export default function SettingsModal({
             </div>
           </div>
 
-          {/* 5. Optional Raw JSON Toggle */}
-          {onShowJsonChange && typeof showJson === 'boolean' ? (
-            <div className="pt-2 border-t border-border flex items-center justify-between gap-4">
-              <div>
-                <p className="text-xs font-medium text-foreground">Raw JSON output</p>
-                <p className="text-[11px] text-muted-foreground">
-                  Show raw JSON blocks emitted by models without formatting
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={showJson}
-                onClick={() => onShowJsonChange(!showJson)}
-                className={`focus-ring relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                  showJson ? 'bg-foreground' : 'bg-muted border border-border'
-                }`}
-              >
-                <span
-                  className={`absolute top-0.5 h-4 w-4 rounded-full bg-panel shadow-xs transition-transform ${
-                    showJson ? 'right-0.5 translate-x-0' : 'left-0.5 translate-x-0'
-                  }`}
-                />
-              </button>
-            </div>
-          ) : null}
         </div>
 
         {/* Footer */}

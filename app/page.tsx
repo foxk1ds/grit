@@ -5,7 +5,6 @@ import Sidebar from '@/components/Sidebar';
 import ChatWindow from '@/components/ChatWindow';
 import SettingsModal from '@/components/SettingsModal';
 import { OllamaError, fetchModels, isAbortError, streamChat } from '@/lib/ollama';
-import { AgentError, respondToApproval, runAgent } from '@/lib/agentClient';
 import {
   createId,
   loadActiveId,
@@ -16,15 +15,12 @@ import {
   saveSettings,
 } from '@/lib/storage';
 import type {
-  AgentDoneReason,
-  AgentMode,
   ChatSession,
   ConnectionState,
   Message,
   MessageStats,
   OllamaModel,
   ThemeMode,
-  ToolCall,
 } from '@/types';
 
 const PERSIST_INTERVAL_MS = 1000;
@@ -46,9 +42,6 @@ export default function Page() {
   const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const [systemPrompt, setSystemPrompt] = useState('');
   const [theme, setTheme] = useState<ThemeMode>('dark');
-  const [mode, setMode] = useState<AgentMode>('chat');
-  const [workspace, setWorkspace] = useState<string | null>(null);
-  const [showJson, setShowJson] = useState(false);
 
   const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,12 +50,6 @@ export default function Page() {
   const [newChatShortcut, setNewChatShortcut] = useState('Ctrl+N');
 
   const abortRef = useRef<AbortController | null>(null);
-
-  const activeRunRef = useRef<{
-    runId: string | null;
-    sessionId: string;
-    messageId: string;
-  } | null>(null);
 
   const refreshModels = useCallback(async () => {
     setModelsLoading(true);
@@ -96,9 +83,6 @@ export default function Page() {
     setSelectedModel(settings.selectedModel);
     setSystemPrompt(settings.systemPrompt);
     setTheme(settings.theme);
-    setMode(settings.mode ?? 'chat');
-    setWorkspace(settings.workspace ?? null);
-    setShowJson(settings.showJson ?? false);
 
     const storedActive = loadActiveId();
     setActiveId(
@@ -157,8 +141,8 @@ export default function Page() {
   }, [hydrated]);
 
   useEffect(() => {
-    if (hydrated) saveSettings({ selectedModel, systemPrompt, theme, mode, workspace, showJson });
-  }, [selectedModel, systemPrompt, theme, mode, workspace, showJson, hydrated]);
+    if (hydrated) saveSettings({ selectedModel, systemPrompt, theme });
+  }, [selectedModel, systemPrompt, theme, hydrated]);
 
   useEffect(() => {
     if (hydrated) saveActiveId(activeId);
@@ -288,183 +272,6 @@ export default function Page() {
     [patchMessage],
   );
 
-  const runAgentTurn = useCallback(
-    async (
-      sessionId: string,
-      assistantId: string,
-      history: WireMessage[],
-      model: string,
-      prompt: string,
-      workspacePath: string | null,
-    ) => {
-      const controller = new AbortController();
-      abortRef.current = controller;
-      setStreaming(true);
-      setError(null);
-
-      activeRunRef.current = { runId: null, sessionId, messageId: assistantId };
-
-      let pendingContent = '';
-      let pendingThinking = '';
-      let frameHandle = 0;
-      let dirty = false;
-
-      const outcome: {
-        reason: AgentDoneReason;
-        stats?: MessageStats;
-        error: string | null;
-      } = { reason: 'complete', error: null };
-
-      let calls: ToolCall[] = [];
-
-      const flush = () => {
-        frameHandle = 0;
-        if (!dirty) return;
-        dirty = false;
-
-        const contentChunk = pendingContent;
-        const thinkingChunk = pendingThinking;
-        pendingContent = '';
-        pendingThinking = '';
-
-        patchMessage(sessionId, assistantId, (m) => ({
-          ...m,
-          content: m.content + contentChunk,
-          thinking: thinkingChunk ? (m.thinking ?? '') + thinkingChunk : m.thinking,
-        }));
-      };
-
-      const schedule = () => {
-        if (dirty) return;
-        dirty = true;
-        frameHandle = requestAnimationFrame(flush);
-      };
-
-      const flushNow = () => {
-        if (frameHandle) {
-          cancelAnimationFrame(frameHandle);
-          frameHandle = 0;
-        }
-        flush();
-      };
-
-      try {
-        await runAgent({
-          model,
-          messages: history,
-          system: prompt,
-          workspace: workspacePath ?? undefined,
-          signal: controller.signal,
-          onEvent: (event) => {
-            switch (event.type) {
-              case 'run':
-                if (activeRunRef.current) activeRunRef.current.runId = event.runId;
-                break;
-              case 'token':
-                pendingContent += event.value;
-                schedule();
-                break;
-              case 'thinking':
-                pendingThinking += event.value;
-                schedule();
-                break;
-              case 'tool_call': {
-                flushNow();
-                const existingIndex = calls.findIndex((c) => c.id === event.call.id);
-                calls =
-                  existingIndex >= 0
-                    ? calls.map((c, i) => (i === existingIndex ? event.call : c))
-                    : [...calls, event.call];
-                patchMessage(sessionId, assistantId, (m) => ({ ...m, toolCalls: calls }));
-                break;
-              }
-              case 'retract':
-                flushNow();
-                patchMessage(sessionId, assistantId, (m) => ({
-                  ...m,
-                  content: m.content.split(event.text).join('').trim(),
-                }));
-                break;
-              case 'tool_result':
-                calls = calls.map((call) =>
-                  call.id === event.id
-                    ? {
-                        ...call,
-                        status: event.ok ? 'ok' : 'error',
-                        result: event.result,
-                        durationMs: event.durationMs,
-                      }
-                    : call,
-                );
-                patchMessage(sessionId, assistantId, (m) => ({ ...m, toolCalls: calls }));
-                break;
-              case 'done':
-                outcome.stats = event.stats;
-                outcome.reason = event.reason;
-                break;
-              case 'error':
-                outcome.error = event.message;
-                break;
-              case 'step':
-                break;
-            }
-          },
-        });
-
-        flushNow();
-
-        if (outcome.error) {
-          patchMessage(sessionId, assistantId, (m) => ({
-            ...m,
-            status: 'error',
-            error: outcome.error ?? 'The agent run failed.',
-          }));
-        } else if (outcome.reason === 'stopped') {
-          patchMessage(sessionId, assistantId, (m) => ({ ...m, status: 'stopped' }));
-        } else if (outcome.reason === 'max_steps') {
-          patchMessage(sessionId, assistantId, (m) => ({
-            ...m,
-            status: 'complete',
-            stats: outcome.stats,
-            error: `Stopped after the step limit. The model kept requesting tools without answering — try narrowing the request.`,
-          }));
-        } else {
-          patchMessage(sessionId, assistantId, (m) =>
-            m.content.trim().length === 0 && !m.toolCalls?.length
-              ? {
-                  ...m,
-                  status: 'error',
-                  error:
-                    'The model returned nothing. In agent mode the model must be able to follow the tool protocol — try a larger model.',
-                }
-              : { ...m, status: 'complete', stats: outcome.stats },
-          );
-        }
-      } catch (err) {
-        flushNow();
-        if (isAbortError(err)) {
-          patchMessage(sessionId, assistantId, (m) => ({ ...m, status: 'stopped' }));
-        } else {
-          const message = err instanceof Error ? err.message : 'The agent run failed.';
-          patchMessage(sessionId, assistantId, (m) => ({
-            ...m,
-            status: 'error',
-            error: message,
-          }));
-          if (err instanceof AgentError && err.code === 'OLLAMA_UNREACHABLE') {
-            setConnection('offline');
-            setConnectionMessage(message);
-          }
-        }
-      } finally {
-        if (frameHandle) cancelAnimationFrame(frameHandle);
-        abortRef.current = null;
-        setStreaming(false);
-      }
-    },
-    [patchMessage],
-  );
-
   const handleSend = useCallback(
     (text: string) => {
       const trimmed = text.trim();
@@ -521,20 +328,9 @@ export default function Page() {
         setActiveId(sessionId);
       }
 
-      if (mode === 'agent') {
-        void runAgentTurn(
-          sessionId,
-          assistantMessage.id,
-          history,
-          selectedModel,
-          systemPrompt,
-          workspace,
-        );
-      } else {
-        void runCompletion(sessionId, assistantMessage.id, history, selectedModel, systemPrompt);
-      }
+      void runCompletion(sessionId, assistantMessage.id, history, selectedModel, systemPrompt);
     },
-    [activeId, sessions, streaming, selectedModel, systemPrompt, mode, workspace, runCompletion, runAgentTurn],
+    [activeId, sessions, streaming, selectedModel, systemPrompt, runCompletion],
   );
   const handleRegenerate = useCallback(() => {
     if (!activeId || streaming || !selectedModel) return;
@@ -572,41 +368,12 @@ export default function Page() {
       ),
     );
 
-    if (mode === 'agent') {
-      void runAgentTurn(activeId, assistantMessage.id, history, selectedModel, systemPrompt, workspace);
-    } else {
-      void runCompletion(activeId, assistantMessage.id, history, selectedModel, systemPrompt);
-    }
-  }, [activeId, sessions, streaming, selectedModel, systemPrompt, mode, workspace, runCompletion, runAgentTurn]);
+    void runCompletion(activeId, assistantMessage.id, history, selectedModel, systemPrompt);
+  }, [activeId, sessions, streaming, selectedModel, systemPrompt, runCompletion]);
 
   const handleStop = useCallback(() => {
     abortRef.current?.abort();
   }, []);
-
-  const handleDecideTool = useCallback(
-    async (callId: string, approved: boolean) => {
-      const active = activeRunRef.current;
-      if (!active?.runId) return;
-
-      const resolved = await respondToApproval(active.runId, callId, approved);
-      if (resolved) return;
-
-      patchMessage(active.sessionId, active.messageId, (m) => ({
-        ...m,
-        toolCalls: (m.toolCalls ?? []).map((call) =>
-          call.id === callId
-            ? {
-                ...call,
-                status: approved ? 'denied' : 'denied',
-                error:
-                  'This approval prompt is no longer active — the run was stopped, timed out, or the server restarted. Send the message again to retry.',
-              }
-            : call,
-        ),
-      }));
-    },
-    [patchMessage],
-  );
 
   const handleNewChat = useCallback(() => {
     abortRef.current?.abort();
@@ -714,8 +481,6 @@ export default function Page() {
         error={error}
         connection={connection}
         connectionMessage={connectionMessage}
-        mode={mode}
-        onModeChange={setMode}
         onSend={handleSend}
         onStop={handleStop}
         onRegenerate={handleRegenerate}
@@ -725,9 +490,7 @@ export default function Page() {
         onOpenSidebar={() => setSidebarOpen(true)}
         hasSystemPrompt={systemPrompt.trim().length > 0}
         onOpenSettings={handleOpenSettings}
-        onDecideTool={handleDecideTool}
         onNewChat={handleNewChat}
-        showJson={showJson}
       />
 
       <SettingsModal
@@ -738,14 +501,10 @@ export default function Page() {
         selectedModel={selectedModel}
         onSelectModel={setSelectedModel}
         onRefreshModels={() => void refreshModels()}
-        workspace={workspace}
-        onWorkspaceChange={setWorkspace}
         systemPrompt={systemPrompt}
         onSystemPromptChange={handleSystemPromptChange}
         theme={theme}
         onThemeChange={setTheme}
-        showJson={showJson}
-        onShowJsonChange={setShowJson}
       />
     </div>
   );

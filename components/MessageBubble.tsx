@@ -1,107 +1,60 @@
 'use client';
 
-import { memo, useMemo, useState } from 'react';
+import { memo, useState } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   AlertTriangle,
-  Braces,
   Brain,
   Check,
   ChevronRight,
   Copy,
-  Eye,
   RefreshCw,
 } from 'lucide-react';
 import CodeBlock from './CodeBlock';
-import ToolCallCard from './ToolCallCard';
-import { looksLikeHarnessJson } from '@/lib/agent/protocol';
 import { writeToClipboard } from '@/lib/clipboard';
 import { modelBadgeLabel, formatClockTime } from '@/lib/format';
 import type { Message } from '@/types';
 
-function buildMarkdownComponents(hideHarnessJson: boolean): Components {
-  return {
-    pre: ({ children }) => <>{children}</>,
+const MARKDOWN_COMPONENTS: Components = {
+  pre: ({ children }) => <>{children}</>,
 
-    code({ className, children }) {
-      const text = String(children ?? '');
-      const match = /language-([\w+#.-]+)/.exec(className ?? '');
-      const isBlock = Boolean(match) || text.includes('\n');
+  code({ className, children }) {
+    const text = String(children ?? '');
+    const match = /language-([\w+#.-]+)/.exec(className ?? '');
+    const isBlock = Boolean(match) || text.includes('\n');
 
-      if (!isBlock) {
-        return <code className="inline-code">{children}</code>;
-      }
+    if (!isBlock) {
+      return <code className="inline-code">{children}</code>;
+    }
 
-      const code = text.replace(/\n$/, '');
-      const language = match?.[1];
+    const code = text.replace(/\n$/, '');
+    const language = match?.[1];
 
-      if (hideHarnessJson && looksLikeHarnessJson(code)) {
-        return <JsonDisclosure code={code} language={language} />;
-      }
-      return <CodeBlock code={code} language={language} />;
-    },
+    return <CodeBlock code={code} language={language} />;
+  },
 
-    a({ href, children }) {
-      return (
-        <a
-          href={href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="font-medium text-foreground underline decoration-muted-foreground/40 underline-offset-2 hover:decoration-foreground transition-colors"
-        >
-          {children}
-        </a>
-      );
-    },
-
-    table({ children }) {
-      return (
-        <div className="my-4 overflow-x-auto rounded-lg border border-border">
-          <table className="w-full text-sm">{children}</table>
-        </div>
-      );
-    },
-  };
-}
-
-function JsonDisclosure({ code, language }: { code: string; language?: string }) {
-  const [revealed, setRevealed] = useState(false);
-
-  if (revealed) {
+  a({ href, children }) {
     return (
-      <div className="relative">
-        <CodeBlock code={code} language={language} />
-        <button
-          type="button"
-          onClick={() => setRevealed(false)}
-          className="focus-ring absolute right-3 top-10 z-10 flex items-center gap-1 rounded-md border border-border bg-panel px-2 py-1 text-[11px] font-medium text-foreground shadow-xs transition-colors hover:bg-muted"
-        >
-          <Eye className="h-3 w-3" />
-          Hide
-        </button>
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="font-medium text-foreground underline decoration-muted-foreground/40 underline-offset-2 hover:decoration-foreground transition-colors"
+      >
+        {children}
+      </a>
+    );
+  },
+
+  table({ children }) {
+    return (
+      <div className="my-4 overflow-x-auto rounded-lg border border-border">
+        <table className="w-full text-sm">{children}</table>
       </div>
     );
-  }
-
-  const lines = code.split('\n').length;
-
-  return (
-    <div className="not-prose my-3 flex items-center gap-2.5 rounded-lg border border-border bg-muted/30 px-3 py-2">
-      <Braces className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1 text-xs text-muted-foreground font-mono">
-        JSON payload · {lines} {lines === 1 ? 'line' : 'lines'} · collapsed
-      </span>
-      <button
-        type="button"
-        onClick={() => setRevealed(true)}
-        className="focus-ring shrink-0 rounded border border-border bg-panel px-2 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
-      >
-        Show
-      </button>
-    </div>
-  );
-}
+  },
+};
 
 const PROSE_CLASSES = [
   'prose prose-zinc max-w-none dark:prose-invert',
@@ -119,8 +72,6 @@ interface MessageBubbleProps {
   streaming?: boolean;
   canRegenerate?: boolean;
   onRegenerate?: () => void;
-  onDecideTool?: (callId: string, approved: boolean) => void;
-  showJson?: boolean;
 }
 
 function MessageBubbleBase({
@@ -128,8 +79,6 @@ function MessageBubbleBase({
   streaming,
   canRegenerate,
   onRegenerate,
-  onDecideTool,
-  showJson = false,
 }: MessageBubbleProps) {
   if (message.role === 'user') return <UserMessage message={message} />;
   return (
@@ -138,8 +87,6 @@ function MessageBubbleBase({
       streaming={streaming}
       canRegenerate={canRegenerate}
       onRegenerate={onRegenerate}
-      onDecideTool={onDecideTool}
-      showJson={showJson}
     />
   );
 }
@@ -149,9 +96,7 @@ const MessageBubble = memo(MessageBubbleBase, (prev, next) => {
     prev.message === next.message &&
     prev.streaming === next.streaming &&
     prev.canRegenerate === next.canRegenerate &&
-    prev.onRegenerate === next.onRegenerate &&
-    prev.onDecideTool === next.onDecideTool &&
-    prev.showJson === next.showJson
+    prev.onRegenerate === next.onRegenerate
   );
 });
 
@@ -177,8 +122,6 @@ interface AssistantMessageProps {
   streaming?: boolean;
   canRegenerate?: boolean;
   onRegenerate?: () => void;
-  onDecideTool?: (callId: string, approved: boolean) => void;
-  showJson?: boolean;
 }
 
 /**
@@ -189,15 +132,9 @@ function AssistantMessage({
   streaming,
   canRegenerate,
   onRegenerate,
-  onDecideTool,
-  showJson = false,
 }: AssistantMessageProps) {
   const isError = message.status === 'error';
   const showEmptyPulse = streaming && !message.content && !message.thinking;
-  const markdownComponents = useMemo(
-    () => buildMarkdownComponents(!showJson),
-    [showJson],
-  );
 
   return (
     <div className="group/msg w-full px-4 py-4 sm:px-6 text-foreground">
@@ -205,22 +142,6 @@ function AssistantMessage({
         {/* Thinking Panel (DeepSeek-R1 / CoT models) */}
         {message.thinking ? <ThinkingPanel text={message.thinking} streaming={streaming} /> : null}
 
-        {/* Tool Call Cards */}
-        {message.toolCalls?.length ? (
-          <div className="mb-3">
-            {message.toolCalls.map((call) => (
-              <ToolCallCard
-                key={call.id}
-                call={call}
-                onDecide={
-                  call.status === 'awaiting_approval' && onDecideTool
-                    ? (approved: boolean) => onDecideTool(call.id, approved)
-                    : undefined
-                }
-              />
-            ))}
-          </div>
-        ) : null}
 
         {/* Error message card */}
         {isError && !message.content ? (
@@ -239,7 +160,7 @@ function AssistantMessage({
         {/* Full-width Assistant Message Content */}
         {message.content ? (
           <div className={PROSE_CLASSES}>
-            <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+            <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
               {message.content}
             </ReactMarkdown>
             {streaming ? (
