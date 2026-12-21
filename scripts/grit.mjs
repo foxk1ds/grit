@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Grit Mentor launcher: one command starts Grit (the C log watcher) and the web app, opens the
+// Grit launcher: one command starts Grit (the C log watcher) and the web app, opens the
 // browser, and stops both together (Ctrl+C, or when either one exits).
 //   npm run app                      build what is missing, start, open http://127.0.0.1:3000/mentor
 //   npm run app -- --rebuild         rebuild the web app first (after changing its code)
-//   npm run app -- --install-desktop add "Grit Mentor" to the applications menu
+//   npm run app -- --install-desktop add "Grit" to the applications menu
 // Env: GRIT_DIR (Grit checkout, default ../grit), PORT (default 3000), GRIT_NO_BROWSER=1,
 // and GRIT_DB / GRIT_LOG / XDG_DATA_HOME as Grit itself reads them.
 import { spawn, spawnSync } from 'node:child_process';
@@ -20,8 +20,8 @@ const PORT = process.env.PORT || '3000';
 const URL_ = `http://127.0.0.1:${PORT}/mentor`;
 const args = new Set(process.argv.slice(2));
 
-const fail = (msg) => { console.error(`\n[grit-mentor] ${msg}`); process.exit(1); };
-const say = (msg) => console.log(`[grit-mentor] ${msg}`);
+const fail = (msg) => { console.error(`\n[grit] ${msg}`); process.exit(1); };
+const say = (msg) => console.log(`[grit] ${msg}`);
 
 function run(cmd, argv, cwd) {
   const r = spawnSync(cmd, argv, { cwd, stdio: 'inherit' });
@@ -32,12 +32,12 @@ function run(cmd, argv, cwd) {
 function installDesktop() {
   const appsDir = join(process.env.XDG_DATA_HOME || join(process.env.HOME, '.local/share'), 'applications');
   mkdirSync(appsDir, { recursive: true });
-  const file = join(appsDir, 'grit-mentor.desktop');
+  const file = join(appsDir, 'grit.desktop');
   // Terminal=true: the window shows what is happening, asks about an old database, and closing it stops everything.
   writeFileSync(file, [
-    '[Desktop Entry]', 'Type=Application', 'Name=Grit Mentor',
+    '[Desktop Entry]', 'Type=Application', 'Name=Grit',
     'Comment=Offline cybersecurity mentor: live attack incidents from your logs',
-    `Exec="${process.execPath}" --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "${join(WEB_DIR, 'scripts', 'grit-mentor.mjs')}"`,
+    `Exec="${process.execPath}" --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "${join(WEB_DIR, 'scripts', 'grit.mjs')}"`,
     `Path=${WEB_DIR}`, 'Terminal=true', 'Icon=utilities-terminal', 'Categories=Education;Security;', '',
   ].join('\n'));
   say(`added ${file}`);
@@ -94,8 +94,8 @@ async function main() {
   };
   const start = (name, cmd, argv) => {
     const c = spawn(cmd, argv, { cwd: WEB_DIR, stdio: ['ignore', 'inherit', 'inherit'] });
-    c.on('error', (e) => { console.error(`[grit-mentor] cannot start ${name}: ${e.message}`); stopAll(1); });
-    c.on('exit', (code, sig) => { if (!stopping) { console.error(`[grit-mentor] ${name} stopped (${sig ?? `exit ${code}`}).`); stopAll(code || 1); } });
+    c.on('error', (e) => { console.error(`[grit] cannot start ${name}: ${e.message}`); stopAll(1); });
+    c.on('exit', (code, sig) => { if (!stopping) { console.error(`[grit] ${name} stopped (${sig ?? `exit ${code}`}).`); stopAll(code || 1); } });
     children.push(c);
   };
   process.on('SIGINT', () => stopAll(0));

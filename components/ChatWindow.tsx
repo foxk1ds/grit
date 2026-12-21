@@ -203,7 +203,7 @@ export default function ChatWindow({
             ) : (
               <div className="w-full max-w-2xl flex flex-col items-center">
                 <h2 className="text-center text-2xl font-semibold tracking-tight text-foreground">
-                  Web-LLM
+                  Grit
                 </h2>
                 <p className="mt-1 text-center text-xs text-muted-foreground">
                   Private, local model inference running directly on your machine.

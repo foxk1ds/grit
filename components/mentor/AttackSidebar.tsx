@@ -21,7 +21,7 @@ export default function AttackSidebar({ scenarios, busy, disabled, onStart, dark
     <aside aria-label="Attack scenarios" className="flex shrink-0 flex-col border-b border-border bg-panel md:w-[260px] md:border-b-0 md:border-r">
       <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-4">
         <span className="h-2 w-2 rounded-full bg-foreground" aria-hidden />
-        <span className="text-sm font-semibold tracking-tight text-foreground">Grit Mentor</span>
+        <span className="text-sm font-semibold tracking-tight text-foreground">Grit</span>
       </div>
 
       <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto p-3">

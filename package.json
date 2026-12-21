@@ -1,8 +1,8 @@
 {
-  "name": "web-llm",
+  "name": "grit",
   "version": "0.1.0",
   "private": true,
-  "description": "Web-LLM — a sleek local web UI for Ollama",
+  "description": "Grit — offline cybersecurity mentor: live attack incidents from your logs",
   "scripts": {
     "dev": "next dev -H 127.0.0.1",
     "build": "next build",
@@ -10,7 +10,7 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
-    "app": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/grit-mentor.mjs"
+    "app": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/grit.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.48.0",

@@ -2,9 +2,9 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Grit Mentor',
+  title: 'Grit',
   description:
-    'Web-LLM is a fast, private web interface for the language models running on your own machine via Ollama.',
+    'Grit: an offline cybersecurity mentor that turns attacks in your logs into lessons.',
 };
 
 export const viewport: Viewport = {

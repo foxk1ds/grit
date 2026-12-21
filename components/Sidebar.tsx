@@ -47,11 +47,11 @@ export default function Sidebar({
           open ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        {/* Top: Web-LLM Brand Header */}
+        {/* Top: Grit Brand Header */}
         <div className="flex h-14 shrink-0 items-center justify-between border-b border-border px-4">
           <div className="flex items-center gap-2">
             <span className="font-semibold text-sm tracking-tight text-foreground font-sans">
-              Web-LLM
+              Grit
             </span>
           </div>
           <button
@@ -154,7 +154,7 @@ export default function Sidebar({
             className="focus-ring flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
             <ShieldAlert className="h-4 w-4" />
-            <span>Grit Mentor</span>
+            <span>Incidents</span>
           </Link>
           <button
             type="button"
