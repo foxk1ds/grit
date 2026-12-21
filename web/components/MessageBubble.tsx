@@ -91,14 +91,7 @@ function MessageBubbleBase({
   );
 }
 
-const MessageBubble = memo(MessageBubbleBase, (prev, next) => {
-  return (
-    prev.message === next.message &&
-    prev.streaming === next.streaming &&
-    prev.canRegenerate === next.canRegenerate &&
-    prev.onRegenerate === next.onRegenerate
-  );
-});
+const MessageBubble = memo(MessageBubbleBase);
 
 export default MessageBubble;
 

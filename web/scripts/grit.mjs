@@ -72,14 +72,17 @@ async function main() {
   if (args.has('--install-desktop')) return installDesktop();
 
   if (!existsSync(join(GRIT_DIR, 'CMakeLists.txt'))) fail(`Grit not found at ${GRIT_DIR}. Set GRIT_DIR to your grit checkout.`);
+  await checkOldDatabase(); // cheap and read-only: ask before the slow builds
   say('building Grit (cmake)…');
-  run('cmake', ['-S', GRIT_DIR, '-B', join(GRIT_DIR, 'build'), '-DCMAKE_BUILD_TYPE=Release'], GRIT_DIR);
+  // cmake --build re-runs the configure step by itself when CMakeLists.txt changes.
+  if (!existsSync(join(GRIT_DIR, 'build', 'CMakeCache.txt'))) {
+    run('cmake', ['-S', GRIT_DIR, '-B', join(GRIT_DIR, 'build'), '-DCMAKE_BUILD_TYPE=Release'], GRIT_DIR);
+  }
   run('cmake', ['--build', join(GRIT_DIR, 'build'), '--target', 'grit'], GRIT_DIR);
   if (args.has('--rebuild') || !existsSync(join(WEB_DIR, '.next', 'BUILD_ID'))) {
     say('building the web app (next build)…');
     run('npm', ['run', 'build'], WEB_DIR);
   }
-  await checkOldDatabase();
 
   const children = [];
   let stopping = false;

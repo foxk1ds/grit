@@ -85,7 +85,7 @@ export default function SettingsModal({
 
         {/* Form Body */}
         <div className="max-h-[75vh] overflow-y-auto thin-scrollbar p-5 space-y-5">
-          {/* 1. Model dropdown */}
+          {/* Model dropdown */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <label htmlFor="settings-model" className="text-xs font-medium text-foreground">
@@ -126,7 +126,7 @@ export default function SettingsModal({
           </div>
 
 
-          {/* 3. System prompt */}
+          {/* System prompt */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <label htmlFor="settings-system-prompt" className="text-xs font-medium text-foreground">
@@ -155,7 +155,7 @@ export default function SettingsModal({
             </p>
           </div>
 
-          {/* 4. Theme */}
+          {/* Theme */}
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-foreground">Theme</label>
             <div

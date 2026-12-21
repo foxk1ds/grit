@@ -66,7 +66,7 @@ function trimToWholeTurns(messages: ChatSession['messages']): ChatSession['messa
 export function loadActiveId(): string | null {
   if (!available()) return null;
   try {
-    return window.localStorage.getItem(ACTIVE_KEY);
+    return window.localStorage.getItem(ACTIVE_KEY) ?? window.localStorage.getItem('web-llm:active:v1');
   } catch {
     return null;
   }

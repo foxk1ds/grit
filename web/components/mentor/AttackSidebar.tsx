@@ -3,9 +3,10 @@
 // Left column: brand, attack scenario buttons, theme switch and a link to the chat.
 import Link from 'next/link';
 import { Loader2, MessageSquare, Moon, Play, Sun } from 'lucide-react';
+import type { Scenario } from '@/lib/mentor/scenarios';
 import { categoryOf } from './labels';
 
-export interface ScenarioButton { id: string; title: string; skill: string; difficulty: number }
+export type ScenarioButton = Pick<Scenario, 'id' | 'title' | 'skill' | 'difficulty'>;
 
 interface Props {
   scenarios: ScenarioButton[];
@@ -30,7 +31,8 @@ export default function AttackSidebar({ scenarios, busy, disabled, onStart, onTo
         </p>
         <ul className="space-y-1.5">
           {scenarios.map((s) => {
-            const Icon = categoryOf(s.skill).icon;
+            const cat = categoryOf(s.skill);
+            const Icon = cat.icon;
             const running = busy === s.id;
             return (
               <li key={s.id}>
@@ -44,7 +46,7 @@ export default function AttackSidebar({ scenarios, busy, disabled, onStart, onTo
                   <span className="min-w-0 flex-1">
                     <span className="block text-xs font-medium leading-snug text-foreground">{s.title}</span>
                     <span className="mt-0.5 block text-[11px] text-muted-foreground">
-                      {categoryOf(s.skill).label} · <span className="whitespace-nowrap">level {s.difficulty}</span>
+                      {cat.label} · <span className="whitespace-nowrap">level {s.difficulty}</span>
                     </span>
                   </span>
                   {running ? (

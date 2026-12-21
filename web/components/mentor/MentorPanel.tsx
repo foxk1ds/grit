@@ -6,6 +6,7 @@ import type { Incident } from '@/lib/mentor/db';
 import { categoryOf, severityOf } from './labels';
 
 export default function MentorPanel({ incident }: { incident: Incident | null }) {
+  const category = incident ? categoryOf(incident.category) : null;
   return (
     <section aria-labelledby="mentor-title" className="flex min-h-0 flex-col border-t border-border bg-panel lg:w-[360px] lg:shrink-0 lg:border-l lg:border-t-0">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
@@ -19,9 +20,9 @@ export default function MentorPanel({ incident }: { incident: Incident | null })
             <div className="rounded-lg border border-border bg-elevated p-3">
               <p className="text-xs text-muted-foreground">Selected incident</p>
               <p className="mt-1 font-medium text-foreground">
-                {categoryOf(incident.category).label} · {severityOf(incident.severity).label}
+                {category!.label} · {severityOf(incident.severity).label}
               </p>
-              <p className="mt-1 text-muted-foreground">{categoryOf(incident.category).hint}</p>
+              <p className="mt-1 text-muted-foreground">{category!.hint}</p>
             </div>
             <div className="rounded-lg border border-dashed border-border p-3 text-muted-foreground">
               <p className="font-medium text-foreground">The mentor will ask you:</p>

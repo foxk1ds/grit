@@ -2,15 +2,13 @@
 
 // The one demo screen: Grit status, attack buttons, live incidents, and the mentor panel (Stage 4).
 // All log text is rendered as React text children (escaped), never as HTML.
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Radio, ShieldCheck, TriangleAlert } from 'lucide-react';
-import type { Incident } from '@/lib/mentor/db';
+import type { Health, Incident } from '@/lib/mentor/db';
 import { loadSettings, saveSettings } from '@/lib/storage';
 import AttackSidebar, { type ScenarioButton } from '@/components/mentor/AttackSidebar';
 import IncidentCard from '@/components/mentor/IncidentCard';
 import MentorPanel from '@/components/mentor/MentorPanel';
-
-interface Health { grit_alive: boolean; log_path: string }
 
 export default function MentorPage() {
   const [incidents, setIncidents] = useState<Map<string, Incident>>(new Map());
@@ -47,7 +45,12 @@ export default function MentorPage() {
         const r = await fetch('/api/health', { cache: 'no-store' });
         const body = await r.json();
         if (stop) return;
-        if (r.ok) { setHealth(body as Health); setProblem(null); }
+        if (r.ok) {
+          const h = body as Health;
+          // Keep the old object when nothing changed, so the page does not re-render every 2 s.
+          setHealth((p) => (p && p.grit_alive === h.grit_alive && p.log_path === h.log_path ? p : h));
+          setProblem(null);
+        }
         else { setHealth(null); setProblem(body?.error?.message ?? 'The server could not read the database.'); }
       } catch {
         if (!stop) { setHealth(null); setProblem('Cannot reach the web server. Is the app still running?'); }
@@ -74,7 +77,7 @@ export default function MentorPage() {
     }
   }
 
-  const list = [...incidents.values()].sort((a, b) => b.rev - a.rev);
+  const list = useMemo(() => [...incidents.values()].sort((a, b) => b.rev - a.rev), [incidents]);
   const selected = (selectedId && incidents.get(selectedId)) || null;
   const critical = list.filter((i) => i.severity === 2).length;
   const online = !problem && health?.grit_alive === true;
