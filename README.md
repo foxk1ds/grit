@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/web-llm-banner.png" alt="Web-LLM" width="100%">
+  <img src="assets/grit-banner.png" alt="Grit" width="100%">
 </p>
 
-# Web-LLM
+# Grit
 
 A clean, ChatGPT-style web interface for the language models running on your own
 machine. No cloud, no API keys, no command line — start the server, open the

@@ -4,7 +4,7 @@
 //   npm run app                      build what is missing, start, open http://127.0.0.1:3000/mentor
 //   npm run app -- --rebuild         rebuild the web app first (after changing its code)
 //   npm run app -- --install-desktop add "Grit" to the applications menu
-// Env: GRIT_DIR (Grit checkout, default ../grit), PORT (default 3000), GRIT_NO_BROWSER=1,
+// Env: GRIT_DIR (the Grit folder with CMakeLists.txt, default: the folder above this web app), PORT (default 3000), GRIT_NO_BROWSER=1,
 // and GRIT_DB / GRIT_LOG / XDG_DATA_HOME as Grit itself reads them.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { dbPath, moveDbAside, staleDbReason } from '../lib/mentor/db.ts';
 
 const WEB_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const GRIT_DIR = resolve(process.env.GRIT_DIR || join(WEB_DIR, '..', 'grit'));
+const GRIT_DIR = resolve(process.env.GRIT_DIR || join(WEB_DIR, '..')); // web app lives in grit/web
 const GRIT_BIN = join(GRIT_DIR, 'build', 'grit');
 const PORT = process.env.PORT || '3000';
 const URL_ = `http://127.0.0.1:${PORT}/mentor`;

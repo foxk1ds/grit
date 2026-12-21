@@ -19,7 +19,7 @@ export const viewport: Viewport = {
 const THEME_SCRIPT = `
 (function () {
   try {
-    var raw = localStorage.getItem('web-llm:settings:v1');
+    var raw = localStorage.getItem('grit:settings:v1') || localStorage.getItem('web-llm:settings:v1');
     var theme = raw && JSON.parse(raw).theme;
     if (theme !== 'light' && theme !== 'dark') {
       theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';

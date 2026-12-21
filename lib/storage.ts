@@ -1,9 +1,9 @@
 
 import type { ChatSession, Settings, ThemeMode } from '@/types';
 
-const SESSIONS_KEY = 'web-llm:sessions:v1';
-const SETTINGS_KEY = 'web-llm:settings:v1';
-const ACTIVE_KEY = 'web-llm:active:v1';
+const SESSIONS_KEY = 'grit:sessions:v1';
+const SETTINGS_KEY = 'grit:settings:v1';
+const ACTIVE_KEY = 'grit:active:v1';
 
 const MAX_PERSISTED_MESSAGES = 400;
 
@@ -21,7 +21,8 @@ export function createId(): string {
 function read<T>(key: string, fallback: T): T {
   if (!available()) return fallback;
   try {
-    const raw = window.localStorage.getItem(key);
+    // Falls back to the key from before the rename to Grit, so saved chats and the theme carry over.
+    const raw = window.localStorage.getItem(key) ?? window.localStorage.getItem(key.replace(/^grit:/, 'web-llm:'));
     if (!raw) return fallback;
     return JSON.parse(raw) as T;
   } catch {
