@@ -73,10 +73,17 @@ export function openDb(path: string = dbPath()): DatabaseSync {
 // Opens read-only and changes nothing. Used by the launcher before it starts Grit.
 export function staleDbReason(path: string = dbPath()): string | null {
   if (!existsSync(/*turbopackIgnore: true*/ path)) return null;
-  const db = new DatabaseSync(path, { readOnly: true });
+  let db: DatabaseSync | undefined;
   try {
-    const version = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-    const tables = Number((db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").get() as { n: number }).n);
+    db = new DatabaseSync(path, { readOnly: true });
+    db.prepare('PRAGMA schema_version').get(); // fails here on a file that is not SQLite
+  } catch (e) {
+    db?.close();
+    return `${path} is not a Grit database (${e instanceof Error ? e.message : String(e)}).`;
+  }
+  try {
+    const version = Number((db!.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+    const tables = Number((db!.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").get() as { n: number }).n);
     if (version === SCHEMA_VERSION || (version === 0 && tables === 0)) return null;
     return version === 0
       ? `${path} is a database from an older Grit (before schema versions).`

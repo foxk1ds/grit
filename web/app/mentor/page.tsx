@@ -18,6 +18,7 @@ export default function MentorPage() {
   const [scenarios, setScenarios] = useState<ScenarioButton[]>([]);
   const [streamUp, setStreamUp] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [attackError, setAttackError] = useState<string | null>(null);
   function toggleTheme() {
     const next = !document.documentElement.classList.contains('dark');
     document.documentElement.classList.toggle('dark', next);
@@ -27,14 +28,26 @@ export default function MentorPage() {
 
   // Live incidents.
   useEffect(() => {
-    const es = new EventSource('/api/incidents/stream');
-    es.onopen = () => setStreamUp(true);
-    es.onerror = () => setStreamUp(false); // the browser reconnects by itself
-    es.addEventListener('incident', (ev) => {
-      const inc = JSON.parse((ev as MessageEvent<string>).data) as Incident;
-      setIncidents((prev) => new Map(prev).set(inc.id, inc));
-    });
-    return () => es.close();
+    let es: EventSource | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let lastRev = 0;
+    const connect = () => {
+      es = new EventSource(lastRev ? `/api/incidents/stream?after=${lastRev}` : '/api/incidents/stream');
+      es.onopen = () => setStreamUp(true);
+      es.onerror = () => {
+        setStreamUp(false);
+        // The browser retries network errors by itself, but gives up for good on an error
+        // response (503 while the database is missing). Then open a new stream ourselves.
+        if (es?.readyState === EventSource.CLOSED) { es.close(); retry = setTimeout(connect, 2000); }
+      };
+      es.addEventListener('incident', (ev) => {
+        const inc = JSON.parse((ev as MessageEvent<string>).data) as Incident;
+        lastRev = Math.max(lastRev, inc.rev);
+        setIncidents((prev) => new Map(prev).set(inc.id, inc));
+      });
+    };
+    connect();
+    return () => { clearTimeout(retry); es?.close(); };
   }, []);
 
   // Grit watcher status, every 2 s.
@@ -67,11 +80,12 @@ export default function MentorPage() {
 
   async function start(id: string) {
     setBusy(id);
+    setAttackError(null);
     try {
       const r = await fetch('/api/simulate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scenario_id: id }) });
-      if (!r.ok) setProblem((await r.json())?.error?.message ?? 'Could not start the attack.');
+      if (!r.ok) setAttackError((await r.json())?.error?.message ?? 'Could not start the attack.');
     } catch {
-      setProblem('Cannot reach the web server.');
+      setAttackError('Cannot reach the web server.');
     } finally {
       setBusy(null);
     }
@@ -119,6 +133,13 @@ export default function MentorPage() {
                   <p className="font-medium">{problem ? 'Something is wrong' : 'Grit is not running'}</p>
                   <p className="mt-0.5 text-xs opacity-90">{problem ?? 'Attacks will not be detected. Start everything with: npm run app'}</p>
                 </div>
+              </div>
+            )}
+
+            {attackError && (
+              <div role="alert" className="mb-4 flex gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200">
+                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                <p>The attack did not start: {attackError}</p>
               </div>
             )}
 

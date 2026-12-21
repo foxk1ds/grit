@@ -45,6 +45,9 @@ test('launcher check: missing, empty and v1 databases are fine; old ones are rep
   const future = join(dir, 'future-launch.db');
   const f = new DatabaseSync(future); f.exec('PRAGMA user_version = 9'); f.close();
   assert.match(staleDbReason(future) ?? '', /version 9/);
+  const junk = join(dir, 'junk.db');
+  writeFileSync(junk, 'this is not a database, just text that is long enough to be read as a header');
+  assert.match(staleDbReason(junk) ?? '', /not a Grit database/);
 });
 test('old or future schema versions are refused with a clear message', () => {
   const p = join(dir, 'old.db');
