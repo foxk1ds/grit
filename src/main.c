@@ -37,14 +37,6 @@ static void on_incident(const Incident *inc, void *user_data) {
     fflush(stdout);
 }
 
-// Creates the directories above a file path, mode 0700.
-static void make_parent_dirs(const char *file) {
-    char dir[512];
-    snprintf(dir, sizeof(dir), "%s", file);
-    for (char *p = dir + 1; *p; p++)
-        if (*p == '/') { *p = '\0'; mkdir(dir, 0700); *p = '/'; }
-}
-
 static void default_log_path(char *out, size_t max) {
     const char *env = getenv("GRIT_LOG");
     const char *xdg = getenv("XDG_DATA_HOME");
@@ -83,7 +75,7 @@ int main(int argc, char **argv) {
 
     // The demo log may not exist yet: create it (owner only; other users must not write fake lines).
     if (access(log_path, F_OK) != 0) {
-        make_parent_dirs(log_path);
+        grit_make_parent_dirs(log_path);
         int fd = open(log_path, O_WRONLY | O_CREAT, 0600);
         if (fd >= 0) close(fd);
     }

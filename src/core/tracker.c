@@ -80,7 +80,6 @@ bool tracker_record(Tracker *t, const TrackerConfig *cfg, const char *category,
     out->first_seen = s->first_seen;
     out->last_seen = s->last_seen;
     out->severity = s->stamp_count >= cfg->crit ? SEV_CRIT : s->stamp_count >= cfg->warn ? SEV_WARN : SEV_INFO;
-    snprintf(out->raw_log_excerpt, sizeof(out->raw_log_excerpt), "%s", redacted_line);
     out->line_count = s->line_count;
     for (int i = 0; i < s->line_count; i++)
         snprintf(out->lines[i], INCIDENT_LINE_LEN, "%s", s->lines[i]);

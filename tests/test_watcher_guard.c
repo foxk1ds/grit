@@ -136,8 +136,9 @@ static void test_watcher_lifecycle_and_interrupt(void) {
     fclose(append_file);
     usleep(100000);
     assert(strcmp(g_last_incident.category, CAT_SUDO_MISUSE) == 0);
-    assert(strstr(g_last_incident.raw_log_excerpt, "<REDACTED>") != NULL);
-    assert(strstr(g_last_incident.raw_log_excerpt, "VictimPassword!") == NULL);
+    const char *newest = g_last_incident.lines[g_last_incident.line_count - 1];
+    assert(strstr(newest, "<REDACTED>") != NULL);
+    assert(strstr(newest, "VictimPassword!") == NULL);
     printf("  [PASS] Incident excerpt is redacted before storage\n");
 
     // Measure latency of watcher_stop (eventfd break poll)

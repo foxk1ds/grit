@@ -92,8 +92,8 @@ static const char *s_schema_ddl =
     "INSERT INTO skills (skill) VALUES ('ssh_password_guessing'), ('sudo_misuse'), ('leaked_password');\n"
 ;
 
-// Creates the directories above a file path (mode 0700: the database holds log evidence).
-static void ensure_parent_dir(const char *file) {
+// Creates the directories above a file path (mode 0700: they hold log evidence).
+void grit_make_parent_dirs(const char *file) {
     char dir[512];
     snprintf(dir, sizeof(dir), "%s", file);
     for (char *p = dir + 1; *p; p++) {
@@ -132,7 +132,7 @@ bool grit_db_init(const char *custom_path) {
     char path[512];
     if (custom_path && custom_path[0]) snprintf(path, sizeof(path), "%s", custom_path);
     else default_db_path(path, sizeof(path));
-    ensure_parent_dir(path);
+    grit_make_parent_dirs(path);
 
     sqlite3 *db = NULL;
     if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL) != SQLITE_OK) {

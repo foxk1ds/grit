@@ -1,42 +1,17 @@
-# ==============================================================================
-# Grit — Production .gitignore
-# ==============================================================================
-
-# Compiled Binaries & Build Output
+# Build output
 build/
-bin/
 *.o
 *.so
-*.so.*
-*.dylib
-*.dll
-*.a
-libgrit.so
-lib/*.so
 
-# Python Cache & Bytecode
-__pycache__/
-*.py[cod]
-*$py.class
-*.pyc
-.pytest_cache/
-
-# Databases & Runtime State
+# Runtime state (Grit's database and demo logs live in ~/.local/share/grit, never here)
 *.db
-*.sqlite
-*.sqlite3
 *.db-wal
 *.db-shm
-
-# Runtime Log Files
 *.log
-/tmp/grit_*
 
-# Editor & OS Metadata
+# Editors and OS
 .DS_Store
 .idea/
 .vscode/
 *.swp
-*.swo
 *~
-

@@ -22,13 +22,6 @@ CommandSafety evaluate_command_safety(const char *raw_command);
 void command_guard_set_log_path(const char *path);
 
 /*
- * Alias for evaluate_command_safety
- */
-static inline CommandSafety command_guard_classify(const char *raw_command) {
-    return evaluate_command_safety(raw_command);
-}
-
-/*
  * Returns a human-readable safety tier string for UI badges.
  */
 const char *command_safety_to_string(CommandSafety safety);

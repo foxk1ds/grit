@@ -22,6 +22,9 @@ bool grit_db_init(const char *custom_path);
 void grit_db_close(void);
 const char *grit_db_last_error(void);
 
+// Creates the directories above a file path, mode 0700.
+void grit_make_parent_dirs(const char *file);
+
 /*
  * Inserts the incident, or updates it if the id exists, and replaces its
  * evidence lines, in one transaction. Sets incident->rev to the new revision

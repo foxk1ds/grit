@@ -35,7 +35,6 @@ typedef struct {
     time_t first_seen;
     time_t last_seen;
     IncidentSeverity severity;
-    char raw_log_excerpt[INCIDENT_LINE_LEN];            // the newest redacted line
     int line_count;
     char lines[INCIDENT_MAX_LINES][INCIDENT_LINE_LEN];  // redacted evidence lines
     long long rev;            // set by the database when saved
