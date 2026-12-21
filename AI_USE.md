@@ -5,10 +5,11 @@ The team reviews every change and must be able to explain it. Training and evalu
 
 | Date | What AI did | Files | Team review |
 |---|---|---|---|
-| 2026-12-16 | Audit of Grit and web-llm (read-only); wrote failing tests, then fixes for B2 (log tail), B3 (command guard), B4 (SSH parsing) | `src/core/watcher.*`, `src/mentor/command_guard.*`, `tests/test_watcher_tail.c`, `tests/test_log_parser.c`, `tests/test_command_guard.c` | pending |
-| 2026-12-16 | Chose and documented the web-llm base for B1 | `web-llm/docs/B1-merge-decision.md` | pending |
-| 2026-12-16 | Stage 2: proposed schema and API (team approved); wrote tracker, redaction, schema v1 and DB code in C, the web routes, SSE stream, security checks, starter scenarios, tests, and the live page | `src/core/tracker.*`, `src/core/watcher.c`, `src/db/*`, `src/main.c`, `tests/*`, web-llm `lib/mentor/*`, `app/api/*`, `app/mentor/page.tsx`, `data/scenarios.json` | pending |
+| 2026-12-16 | Audit of Grit and the web app (read-only); wrote failing tests, then fixes for B2 (log tail), B3 (command guard), B4 (SSH parsing) | `src/core/watcher.*`, `src/mentor/command_guard.*`, `tests/test_watcher_tail.c`, `tests/test_log_parser.c`, `tests/test_command_guard.c` | pending |
+| 2026-12-16 | Chose and documented the web app base for B1 | `web/docs/B1-merge-decision.md` | pending |
+| 2026-12-16 | Stage 2: proposed schema and API (team approved); wrote tracker, redaction, schema v1 and DB code in C, the web routes, SSE stream, security checks, starter scenarios, tests, and the live page | `src/core/tracker.*`, `src/core/watcher.c`, `src/db/*`, `src/main.c`, `tests/*`, web `lib/mentor/*`, `app/api/*`, `app/mentor/page.tsx`, `data/scenarios.json` | pending |
 | 2026-12-21 | Stage 3 audit (read-only) of both repositories; launch options proposed, team chose the Node launcher | — | pending |
-| 2026-12-21 | Stage 3-B: removed `run.sh` (CMake runs all tests; asserts kept in Release); wrote the launcher `npm run app` with old-database check, menu entry, and its test | `CMakeLists.txt`, web-llm `scripts/grit-mentor.mjs`, `lib/mentor/db.ts`, `tests/db-stream.test.ts`, `package.json` | pending |
-| 2026-12-21 | Stage 3-C: removed Agent mode (I5) and added the local-only check to chat/models; designed and wrote the one-screen mentor UI | web-llm `app/mentor/page.tsx`, `components/mentor/*`, `app/api/chat`, `app/api/models`, chat components | pending |
-| 2026-12-21 | Renamed the web app and launcher to Grit (team request) | web-llm `scripts/grit.mjs`, `package.json`, `app/layout.tsx`, `components/*` | pending |
+| 2026-12-21 | Stage 3-B: removed `run.sh` (CMake runs all tests; asserts kept in Release); wrote the launcher `npm run app` with old-database check, menu entry, and its test | `CMakeLists.txt`, web `scripts/grit-mentor.mjs`, `lib/mentor/db.ts`, `tests/db-stream.test.ts`, `package.json` | pending |
+| 2026-12-21 | Stage 3-C: removed Agent mode (I5) and added the local-only check to chat/models; designed and wrote the one-screen mentor UI | web `app/mentor/page.tsx`, `components/mentor/*`, `app/api/chat`, `app/api/models`, chat components | pending |
+| 2026-12-21 | Renamed the web app and launcher to Grit (team request) | web `scripts/grit.mjs`, `package.json`, `app/layout.tsx`, `components/*` | pending |
+| 2026-12-21 | Moved the web app into `web/` (own git repository, ignored here) and renamed the remaining web-llm names to Grit (team request) | `.gitignore`, `docs/STAGE2-PROPOSAL.md`, web `scripts/grit.mjs`, `lib/storage.ts`, `app/layout.tsx`, `README.md` | pending |

@@ -14,7 +14,7 @@ manual refresh and no model. Facts this is based on (checked, not assumed):
 | Part | Job | Writes these tables |
 |---|---|---|
 | Grit (C, headless) | Read log, redact, parse, group, save | `incidents`, `incident_lines`, `meta` (heartbeat) |
-| web-llm server (Next.js) | Routes, grading, simulation, progress | `simulation_runs`, `attempts`, `skills`, `explanations` |
+| web server (Next.js, `web/`) | Routes, grading, simulation, progress | `simulation_runs`, `attempts`, `skills`, `explanations` |
 | Browser | Show and ask | nothing; talks only to the server |
 
 Rule: **one writer per table.** Grit never writes web tables; the server never writes Grit tables.
@@ -84,7 +84,7 @@ CREATE TABLE explanations (         -- written by the server
 ```
 
 Differences from Appendix B, and why:
-- **No `scenarios` table.** Scenarios live in one file in Git (`web-llm/data/scenarios.json`): title, skill, correct type,
+- **No `scenarios` table.** Scenarios live in one file in Git (`web/data/scenarios.json`): title, skill, correct type,
   evidence rule, safe actions, difficulty, and the canned log lines. The team writes it; a table would only copy it.
   `attempts.scenario_id` is a plain text key into that file.
 - **No `incidents.scenario_id`.** A real attack has no scenario. The server joins an incident to the latest

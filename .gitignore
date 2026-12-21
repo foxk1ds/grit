@@ -39,3 +39,6 @@ __pycache__/
 *.swp
 *.swo
 *~
+
+# The web app is its own git repository, kept inside this folder.
+/web/
