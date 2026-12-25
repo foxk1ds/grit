@@ -1,207 +1,181 @@
-![Grit banner](docs/image.png)
-# Grit — Offline Cybersecurity Mentor & Autonomous Log Agent
+# Grit
 
-[![C Standard](https://img.shields.io/badge/standard-C23-blue.svg)](https://en.wikipedia.org/wiki/C23_(C_standard_revision))
-[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20POSIX-orange.svg)]()
-[![Toolkit](https://img.shields.io/badge/GUI-GTK4%20%2F%20Libadwaita-green.svg)](https://gtk.org/)
-[![LLM Backend](https://img.shields.io/badge/LLM-Local%20Ollama-purple.svg)](https://ollama.ai/)
-[![Safety](https://img.shields.io/badge/security-Zero%20System%20Calls-red.svg)]()
+**An offline cybersecurity mentor for Linux.** Grit watches a login log, hides secrets in it,
+groups attack attempts into incidents, and shows them live on one screen, where a student
+learns to read what happened. Nothing leaves the computer.
 
-**Grit** is a privacy-first, offline cybersecurity mentor desktop application and autonomous log agent designed for Linux systems. Built with a high-performance **C23 POSIX systems layer** and a **GTK4 / Libadwaita front-end**, Grit continuously monitors Linux authentication logs (`/var/log/auth.log`) using native `inotify`. It sanitizes private credentials in real-time, surfaces attack anomalies, and engages the user through an interactive **Socratic cybersecurity mentor chat** backed by local Ollama LLMs (`qwen2.5:1.5b`, `qwen2.5:3b`, `qwen2.5-coder`, `deepseek-r1`).
+![Grit: live incidents, attack buttons and the mentor panel](docs/screenshot.jpg)
 
-The mentor acts as an intelligent agent: it explains what happened in plain terms, guides the student through investigative steps, executes safe observational diagnostic tools (`ss -tulpn`, `tail /var/log/auth.log`, `ufw status`), and strictly gates state-modifying actions behind the **Command Guard** safety tree.
+## The problem
 
----
+Every Linux machine connected to the internet receives password-guessing attempts within
+minutes. The evidence is in the log files, but to a beginner a log is a wall of text: it is
+hard to see which lines belong together, which ones matter, and what to do next. Online tools
+that explain logs ask you to upload them, and logs contain user names, addresses and
+sometimes passwords.
 
-## Architecture Overview
+Grit turns the log into a small number of clear incidents, removes secrets before anything is
+stored, and keeps everything on the student's own machine. The mentor (Stage 4) will ask the
+student three questions about each incident: what kind of attack it is, which lines prove it,
+and what a safe first action would be.
+
+## How it works
 
 ```
-                      +-------------------------------------------------------------+
-                      |         Grit Socratic Mentor Agent Desktop GUI              |
-                      |   (GTK4 / Libadwaita — PyGObject + C23 libgrit.so)          |
-                      |                                                             |
-                      |  [Left Sidebar: Monitor & Tools]    [Right Panel: Socratic] |
-                      |  - Inotify Watcher Toggle Switch    - Proactive Alert Stream|
-                      |  - Attack Simulation Buttons        - Multi-turn LLM Chat   |
-                      |  - Agent Diagnostic Tool Runners    - Suggested Commands    |
-                      |  - Ollama Model Selector (/api/tags)- CommandGuard Badges   |
-                      |  - Gamified Analyst Skill Tree      - Caution Confirmations |
-                      +------------------------------+------------------------------+
-                                                     |
-                                    +----------------+---------------+
-                                    |   C23 POSIX Engine (libgrit.so)|
-                                    +----------------+---------------+
-                                                     |
-                      +------------------------------+------------------------------+
-                      |                        WatcherContext                       |
-                      |  - is_running: atomic_bool                                  |
-                      |  - inotify_fd: Linux file monitor                           |
-                      |  - event_fd: 0ms shutdown interrupt                         |
-                      +--------------+-------------------------------+--------------+
-                                     |                               |
-               poll(inotify_fd)      |                               | poll(event_fd)
-            +------------------------+                               +--------------+
-            |                                                                       |
-            v                                                                       v
-     [File Event]                                                           [Instant Stop]
-            |                                                                       |
-            v                                                                       v
-     [Redaction Engine]                                                     Thread halts
-       - Strips PEM Keys     -> <REDACTED>                                  cleanly (<1ms)
-       - Strips Passwords    -> <REDACTED>
-       - Strips JWTs         -> <REDACTED>
-            |
-            v
-     [Incident Dispatched to Observer Callback]
-            |
-            v
-     [Socratic Proactive LLM Query via Ollama]
-            |
-            v
-     [Command Guard Classification]
-       - 🟢 CMD_SAFE    (Read-only observational commands: ss, ps, journalctl)
-       - 🟡 CMD_CAUTION (State-modifying operations: kill, ufw, chmod)
-       - 🔴 CMD_BLOCKED (Destructive commands & shell injections: rm, dd, | bash)
-            |
-            v
-     [SQLite3 Persistence & Gamified Analyst XP Engine]
+ log file ──► Grit (C daemon) ──► SQLite database ──► web app (Next.js) ──► browser
+ (auth.log)   reads new lines      incidents,          reads incidents,       one screen:
+              redacts secrets      evidence lines,     streams changes        status, attacks,
+              counts attempts      heartbeat           (Server-Sent Events)   incidents, mentor
+              per address                                     │
+                                                              ▼
+                                                     mentor: local model
+                                                     through Ollama (Stage 4)
 ```
 
----
+1. **Grit** (`src/`, C23) follows one log file with `inotify`. Every new line is redacted
+   (private keys, passwords, tokens become `<REDACTED>`), then parsed. Only lines from the
+   right program count (`sshd` for SSH, `sudo` for sudo), and the address is validated.
+2. The **tracker** counts attempts per (category, address), and per user for sudo. 5 attempts
+   within 60 seconds make a warning, 20 make it critical; a leaked password is always at least
+   a warning. An incident keeps the highest level it reached. A source that is quiet for
+   5 minutes closes its incident.
+3. Grit writes each incident and its first 10 evidence lines to **SQLite**
+   (`~/.local/share/grit/grit.db`, schema version 1, see `src/db/schema.sql`). Every change gets
+   a higher revision number. Grit also writes a heartbeat every 2 seconds.
+4. The **web app** (`web/`, Next.js) reads the database. The page receives new and changed
+   incidents through Server-Sent Events, using the revision number to resume after a
+   reconnect, and shows Grit as offline when the heartbeat is older than 6 seconds.
+5. **Attack buttons** append a scripted scenario (`web/data/scenarios.json`) to the demo log.
+   Grit reads these lines exactly as it would read a real attack. No process is started.
 
-## Core Capabilities
+Grit never runs anything it reads. The command checker in `src/mentor/command_guard.c`
+(default deny, tested, not yet connected) is ready for Stage 4, when the mentor suggests
+commands.
 
-### 1. Interactive Socratic Mentor & Agent GUI
-- **Proactive Attack Notifications**: When inotify captures a brute force probe or privilege escalation, the app automatically posts an incident card in the chat stream with sanitized excerpts and triggers the mentor to explain the attack technique.
-- **Autonomous Agent Diagnostic Tools**:
-  - `ss -tulpn`: Inspect active listening network sockets and process bindings.
-  - `tail auth.log`: Audit recent authentication events.
-  - `ufw status` / `iptables -L`: Audit host firewall configuration and active rules.
-  - `who`: Audit active interactive user sessions.
-- **Model Auto-Discovery**: Automatically queries `http://127.0.0.1:11434/api/tags` to populate all locally installed Ollama models (e.g. `qwen2.5:1.5b`, `qwen2.5:3b`, `deepseek-r1:7b`).
-- **Offline Socratic Fallback**: If Ollama is offline or unavailable, Grit's built-in heuristic Socratic engine immediately takes over, ensuring unbroken learning.
+### Security of the web app
 
-### 2. Zero-Latency Thread State Machine (`poll()` + `eventfd`)
-- Background watcher monitors `inotify_fd` and `event_fd` concurrently using POSIX `poll()`.
-- Thread interrupt via `watcher_stop()` completes in **~413 µs to 670 µs**, ensuring zero UI freezing.
+- Serves only `127.0.0.1`, and every API route refuses a request whose `Host` is not local
+  (this also blocks DNS rebinding).
+- Every request that changes something must carry an `Origin` equal to the `Host`, so other
+  websites cannot trigger it.
+- Log text is shown only as escaped text, never as HTML.
+- Data directories are created with mode `0700` and the demo log with `0600`.
 
-### 3. Real-Time Credential Redaction Engine
-- Strips PEM private keys (`-----BEGIN ... PRIVATE KEY-----`).
-- Strips cleartext passwords (`password=...`, `passwd:...`).
-- Strips JSON Web Tokens (`eyJ...`).
-- Replaces sensitive tokens with `<REDACTED>` before storage or transmission to LLM.
+## Install
 
-### 4. Defensive Command Guard (Safety Tree)
-- Every terminal command generated by the LLM or suggested in triage is evaluated against an allowlist/denylist:
-  - 🟢 **`CMD_SAFE`**: Read-only verification (`ss`, `ps`, `cat`, `grep`, `journalctl`, `systemctl status`, `ufw status`). Features a 1-click **Copy Command** button.
-  - 🟡 **`CMD_CAUTION`**: State-modifying operations (`kill`, `chmod`, `systemctl restart`, `ufw deny/allow`). Requires user confirmation in an Adw alert dialog before copying.
-  - 🔴 **`CMD_BLOCKED`**: Destructive binaries (`rm`, `rmdir`, `dd`, `mkfs.*`, `fdisk`, `shred`), subshells, and pipes to interpreters (`| bash`). Explicitly disabled with an injection hazard tooltip.
-- Strict observational design: **no unchecked shell executions (`system()`, `popen()`, `exec()`) exist.**
+Grit runs on Linux. It needs a C compiler with C23 support, CMake, SQLite headers, and
+Node.js 22.5 or newer (the web app uses the built-in `node:sqlite`).
 
-### 5. Gamified Skill Tree Progression (SQLite3 WAL)
-- Persistent SQLite3 database with XDG compliance (`~/.local/share/grit/grit.db`).
-- Tracks XP and calculates virtual levels (`level = xp / 100`) across defensive domains:
-  - `Brute Force Triage`
-  - `Privilege Escalation`
-  - `Credential Hygiene`
-  - `Network Auditing`
-  - `Firewall Hardening`
+**Arch Linux**
 
----
+```bash
+sudo pacman -S --needed base-devel cmake sqlite nodejs npm
+```
 
-## File Structure
+**Ubuntu 24.04**
 
-| Path | Purpose |
+```bash
+sudo apt install build-essential cmake pkg-config libsqlite3-dev
+```
+
+Ubuntu's own `nodejs` package is too old. Install Node.js 22 or newer from
+[nodejs.org](https://nodejs.org/) or with `nvm`.
+
+Then, in the project folder:
+
+```bash
+cd web && npm install
+```
+
+[Ollama](https://ollama.com/) is optional for now. The chat page (`/`) uses it, and the
+mentor will use it in Stage 4.
+
+## Run
+
+One command builds what is missing, starts Grit and the web app, and opens the browser:
+
+```bash
+cd web && npm run app
+```
+
+The screen opens at `http://127.0.0.1:3000/mentor`. Press an attack button: the incident appears
+within a second. Stop everything with **Ctrl+C**, or by closing the terminal window. If either
+part stops, the other one is stopped too.
+
+To start Grit from the applications menu instead, add a menu entry once:
+
+```bash
+cd web && npm run app -- --install-desktop
+```
+
+| Option | Meaning |
 |---|---|
-| [**`run.sh`**](run.sh) | Automated build and runner script for GUI, simulations, and test suites |
-| [**`src/gui/mentor_agent_app.py`**](src/gui/mentor_agent_app.py) | **Primary Desktop GUI**: Socratic Mentor Chat & Autonomous Agent Log Monitor |
-| [**`src/gui/app.py`**](src/gui/app.py) | Classic Incident Triage & Tabbed Monitor Desktop GUI |
-| [**`src/main.c`**](src/main.c) | Native GTK4 pure C desktop application implementation |
-| [**`src/core/types.h`**](src/core/types.h) | Shared domain types (`Incident`, `CommandSafety`, `MentorResponse`, etc.) |
-| [**`src/core/watcher.h`**](src/core/watcher.h) | Watcher prototypes and `WatcherContext` struct definition |
-| [**`src/core/watcher.c`**](src/core/watcher.c) | Inotify + eventfd polling loop and POSIX regex redaction engine |
-| [**`src/core/simulator.h`**](src/core/simulator.h) | Attack scenario simulation engine header |
-| [**`src/core/simulator.c`**](src/core/simulator.c) | Attack scenario injector (`SCENARIO_SSH_BRUTE`, `SCENARIO_SUDO_ESCALATION`, etc.) |
-| [**`src/mentor/command_guard.h`**](src/mentor/command_guard.h) | Command guard evaluation prototypes |
-| [**`src/mentor/command_guard.c`**](src/mentor/command_guard.c) | Explicit allowlist/denylist safety classification tree |
-| [**`src/mentor/llm_client.h`**](src/mentor/llm_client.h) | Multi-turn Ollama orchestration client header |
-| [**`src/mentor/llm_client.c`**](src/mentor/llm_client.c) | Asynchronous libcurl worker thread & GTK idle bridge |
-| [**`src/db/db.h`**](src/db/db.h) | SQLite3 persistence & skill tree engine header |
-| [**`src/db/db.c`**](src/db/db.c) | SQLite3 WAL implementation with prepared statements and virtual levels |
-| [**`src/db/schema.sql`**](src/db/schema.sql) | Relational database schema with foreign keys and cascade deletes |
-| [**`tests/test_full_pipeline.c`**](tests/test_full_pipeline.c) | Complete end-to-end architecture pipeline verification suite |
-| [**`tests/test_watcher_guard.c`**](tests/test_watcher_guard.c) | Inotify, eventfd interrupt, and redaction test suite |
-| [**`tests/test_llm_client.c`**](tests/test_llm_client.c) | Ollama JSON payload, parser, and async thread test suite |
-| [**`CMakeLists.txt`**](CMakeLists.txt) | C23 build system configuration (GTK4, SQLite3, libcurl, pthreads) |
-| [**`ACHIEVMENT.md`**](ACHIEVMENT.md) | Technical achievement summary and benchmark verification matrix |
+| `npm run app -- --rebuild` | Rebuild the web app first (after changing its code). |
+| `PORT=3001 npm run app` | Use another port. |
+| `GRIT_LOG=/path/to/file.log npm run app` | Watch another log file. The default is `~/.local/share/grit/demo/auth.log`. |
+| `GRIT_DB=/path/to/grit.db npm run app` | Use another database file. |
+| `GRIT_NO_BROWSER=1 npm run app` | Do not open the browser. |
 
----
+If the database was made by an older version of Grit, the launcher says so and asks before
+renaming it to `grit.db.old-<date>`. It never deletes it.
 
-## Quickstart & Usage
+## Tests
 
-### 1. Launch the Socratic Mentor Agent GUI (Default)
-Compiles `libgrit.so` automatically and starts the Mentor Agent desktop application:
 ```bash
-./run.sh
-# or explicitly:
-./run.sh agent
+cmake -S . -B build && cmake --build build && ctest --test-dir build
 ```
 
-### 2. Launch the Classic Incident Triage GUI
 ```bash
-./run.sh triage
+cd web && npm test && npm run lint && npm run typecheck
 ```
 
-### 3. Run the Verification Test Suite
-Builds and executes all three C23 test suites under strict compiler flags:
-```bash
-./run.sh --test
+The C tests cover redaction, log parsing, the tracker, the database, the file watcher, the
+whole pipeline and the command checker. Their `assert`s stay active in Release builds. The web
+tests cover the request checks, the scenarios file, the database reader, the live stream and
+the old-database check.
+
+## Folder structure
+
+```
+src/
+  main.c                 Grit daemon: arguments, heartbeat, signals
+  core/watcher.*         inotify file follower, redaction, log line parser
+  core/tracker.*         per-address counting and incidents
+  db/db.*, schema.sql    SQLite storage (schema version 1)
+  mentor/command_guard.* default-deny command checker for Stage 4
+tests/                   C tests (CTest)
+web/
+  scripts/grit.mjs       one-command launcher (npm run app)
+  app/mentor/page.tsx    the incident screen
+  app/page.tsx           chat with a local model (Ollama)
+  app/api/               health, incidents, live stream, scenarios, simulate, chat, models
+  components/mentor/     incident card, attack list, mentor panel
+  lib/mentor/            database reader, stream, scenarios, request checks
+  data/scenarios.json    attack scenarios written by the team
+  tests/                 web tests (node --test)
+docs/                    design notes and the screenshot
+AI_USE.md                AI Use Declaration (working log)
 ```
 
-### 4. Inject Attack Scenarios (Headless Simulation)
-Test detection and log monitoring without the GUI:
-```bash
-# Available scenarios: ssh_brute | sudo_abuse | redaction_test
-./run.sh --simulate ssh_brute
-```
+## Limitations
 
-### 5. Run Headless Log Monitor Daemon
-```bash
-./run.sh --headless /var/log/auth.log
-```
+- **Linux only** (`inotify`). Tested on Arch Linux; Ubuntu instructions are not yet tested on
+  a clean machine.
+- **One log file.** By default Grit watches a demo log. Systems that log only to the systemd
+  journal have no `auth.log`; point `GRIT_LOG` at a file that receives the same lines.
+- **Three categories:** SSH password guessing, sudo misuse, leaked password. Other attacks are
+  not detected.
+- **One user, one machine.** The web app serves `127.0.0.1` only and has no login.
+- **The mentor is not built yet** (Stage 4). The panel shows the questions it will ask.
+- Attack scenarios are written by hand and use documentation-only addresses (`203.0.113.0/24`).
 
-### 6. Clean Build Artifacts
-```bash
-./run.sh --clean
-```
+## Use of AI
 
----
+This project was built with help from Claude (Anthropic) through Claude Code, as allowed by
+the competition rules. Every AI contribution, the files it touched, and the team's review are
+listed in [AI_USE.md](AI_USE.md). Training and evaluation examples for the mentor are written
+by the team, not by AI.
 
-## Local Ollama LLM Setup (Recommended)
+## License
 
-Grit automatically communicates with local Ollama instances at `http://127.0.0.1:11434`.
-
-To install and run models locally:
-```bash
-# Pull lightweight models suitable for fast local inference:
-ollama pull qwen2.5:1.5b
-ollama pull qwen2.5:3b
-ollama pull deepseek-r1:7b
-```
-When launched, Grit auto-detects these models in the drop-down selector. If Ollama is not running, Grit falls back to its built-in offline Socratic tutor seamlessly.
-
----
-
-## Desktop Integration & Application Icon
-
-Grit includes a high-definition Freedesktop / GNOME HIG compliant application icon and desktop launcher:
-
-- **Scalable Vector Icon**: [`data/icons/hicolor/scalable/apps/org.grit.workstation.svg`](data/icons/hicolor/scalable/apps/org.grit.workstation.svg)
-- **High-Resolution PNG Icons**: Multi-resolution renders (16px to 512px) in `data/icons/hicolor/<size>/apps/`
-- **Desktop Entry**: [`data/org.grit.workstation.desktop`](data/org.grit.workstation.desktop)
-- **Four Workstation Modes**:
-  1. 💬 **Mentor**: Interactive Socratic dialogue, proactive incident alerts, 1-click safe command runner, and Command Guard badges.
-  2. 🛡️ **Log Triage**: Dedicated live security stream, KPI metric cards, and an interactive C23 credential redaction sandbox.
-  3. 🎖️ **Defense Matrix**: Gamified cyber analyst ranking, XP progress bars, and achievement trophy badges.
-  4. ⚡ **Simulator Lab**: Linux attack scenario injectors (`ssh_brute`, `sudo_abuse`, `credential_leak`), diagnostic suite, and POSIX microsecond latency benchmark.
-
+GPL-3.0. See [LICENSE](LICENSE).
