@@ -8,11 +8,13 @@
 /*
  * Counts events per source inside a time window and groups them into incidents.
  *
- * One "source" is a (category, source_ip) pair. Each source keeps the times of
- * its recent attempts. An attempt older than window_s no longer counts, so
- * two IPs never share a count and old attempts expire.
+ * One "source" is a (category, source_ip) pair; sudo misuse is local, so there the
+ * user name is part of the source too. Two sources never share a count. Each source
+ * keeps the times of its recent attempts, and only those inside window_s set the severity.
  *
- * Severity: count >= warn is a warning, count >= crit is critical.
+ * Severity: attempts in the window >= warn is a warning, >= crit is critical. A leaked
+ * password is at least a warning. An incident keeps the highest severity it reached,
+ * and its count is the total since it opened.
  * A source that is silent for more than quiet_s closes its incident; the next
  * attempt opens a new one. Repeats inside that time update the same incident.
  */
@@ -36,6 +38,8 @@ typedef struct {
     time_t first_seen, last_seen;
     time_t stamps[TRACKER_STAMPS];
     int stamp_count;
+    int total;                  // attempts since the incident opened
+    IncidentSeverity severity;  // highest reached
     int line_count;
     char lines[INCIDENT_MAX_LINES][INCIDENT_LINE_LEN];
 } TrackerSlot;
@@ -49,12 +53,12 @@ TrackerConfig tracker_default_config(void);
 void tracker_init(Tracker *t);
 
 /*
- * Records one event at time `now` and fills `out` with the whole current state
+ * Records `times` equal attempts (one log line) at time `now` and fills `out` with the whole current state
  * of its incident. `redacted_line` must already be redacted. Returns false only
  * on bad arguments.
  */
 bool tracker_record(Tracker *t, const TrackerConfig *cfg, const char *category,
                     const char *ip, const char *user, const char *redacted_line,
-                    time_t now, Incident *out);
+                    int times, time_t now, Incident *out);
 
 #endif // GRIT_CORE_TRACKER_H

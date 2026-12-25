@@ -54,6 +54,7 @@ typedef struct {
     char program[32];   // syslog tag, e.g. "sshd" or "sudo"
     char user[64];
     char ip[46];        // validated IPv4/IPv6 text, or "unknown"
+    int times;          // 1, or N for a "message repeated N times" line
 } ParsedEvent;
 
 /**

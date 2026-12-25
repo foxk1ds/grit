@@ -2,7 +2,7 @@
 // a few times a second. Grit makes rev grow on every change, so the cursor is all a reconnecting
 // browser needs (Last-Event-ID).
 import type { DatabaseSync } from 'node:sqlite';
-import { incidentsSince, maxRev } from './db.ts';
+import { incidentsSince, snapshotCursor } from './db.ts';
 
 const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve) => {
@@ -17,7 +17,7 @@ export interface StreamOptions {
 }
 
 // Yields ready-to-send SSE text. Stops when `signal` aborts.
-// cursor === undefined: first connection, start from the most recent `snapshotSize` changes.
+// cursor === undefined: first connection, start from the `snapshotSize` most recently changed incidents.
 export async function* incidentEvents(
   db: DatabaseSync,
   cursor: number | undefined,
@@ -25,7 +25,7 @@ export async function* incidentEvents(
   opts: StreamOptions = {},
 ): AsyncGenerator<string> {
   const { pollMs = 500, keepAliveMs = 15000, snapshotSize = 50 } = opts;
-  let last = cursor ?? Math.max(0, maxRev(db) - snapshotSize);
+  let last = cursor ?? snapshotCursor(db, snapshotSize);
   let quietFor = 0;
   yield 'retry: 1000\n\n';
   while (!signal.aborted) {

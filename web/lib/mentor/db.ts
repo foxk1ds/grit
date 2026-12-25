@@ -154,9 +154,11 @@ export function incidentsSince(db: DatabaseSync, rev: number, limit = 100): Inci
   return rows.map((r) => toIncident(r, linesOf(db, String(r.id))));
 }
 
-export function maxRev(db: DatabaseSync): number {
-  const row = db.prepare('SELECT COALESCE(MAX(rev), 0) AS m FROM incidents').get() as { m: number };
-  return Number(row.m);
+// Cursor just before the `count` most recently changed incidents. One incident can use many revs,
+// so "newest rev minus count" would skip older incidents.
+export function snapshotCursor(db: DatabaseSync, count: number): number {
+  const row = db.prepare('SELECT COALESCE(MIN(rev), 1) - 1 AS c FROM (SELECT rev FROM incidents ORDER BY rev DESC LIMIT ?)').get(count) as { c: number };
+  return Number(row.c);
 }
 
 export function health(db: DatabaseSync, nowMs: number, logFile: string = logPath()): Health {

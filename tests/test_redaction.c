@@ -68,6 +68,12 @@ int main(void) {
     must_keep("Dec 16 10:00:00 host sudo: pam_unix(sudo:auth): authentication failure; logname=alice uid=1001 euid=0 tty=/dev/pts/1 ruser=alice rhost= user=root");
     must_keep("Dec 16 10:00:00 host cron[7]: session opened for user root");
 
+    // sudo's working directory is not a password; a real one on the same line still goes.
+    must_keep("Dec 16 10:00:00 host sudo[4]: alice : TTY=pts/1 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/pacman -Syu");
+    must_keep("Dec 16 10:00:00 host sudo[4]: alice : PWD=/home/alice ; USER=root ; COMMAND=/bin/ls");
+    must_hide("host sudo[4]: alice : TTY=pts/1 ; PWD=/home/alice ; USER=root ; COMMAND=/bin/x --password=hunter2", "hunter2");
+    must_hide("app: Uid=sa;PWD=/hunter2", "hunter2");
+
     // Multi-line private keys arriving one line at a time (how a log is read).
     {
         RedactState st = {0};

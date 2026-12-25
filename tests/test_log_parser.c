@@ -82,6 +82,17 @@ int main(void) {
     expect("Dec 16 10:00:00 host myapp[9]: bob : user NOT in sudoers ; TTY=pts/0",
            false, EVT_NONE, "", "");
 
+    // rsyslog folds repeats into one line; it must count as N attempts.
+    const char *folded = "Dec 16 10:00:00 host sshd[1]: message repeated 5 times: [ Failed password for root from 203.0.113.4 port 22 ssh2]";
+    expect(folded, true, EVT_SSH_FAILED_PASSWORD, "root", "203.0.113.4");
+    ParsedEvent ev;
+    parse_log_line(folded, &ev);
+    if (ev.times != 5) { printf("  [FAIL] folded line: times=%d, want 5\n", ev.times); g_failures++; }
+    expect("Dec 16 10:00:00 host sshd[1]: message repeated 5 times: [ Connection closed by 203.0.113.4 port 22]",
+           false, EVT_NONE, "", "");
+    expect("Dec 16 10:00:00 host sshd[1]: message repeated 0 times: [ Failed password for root from 203.0.113.4 port 22 ssh2]",
+           false, EVT_NONE, "", "");
+
     // Not events.
     expect("Dec 16 10:00:00 host sshd[1]: Accepted publickey for alice from 203.0.113.4 port 22 ssh2",
            false, EVT_NONE, "", "");

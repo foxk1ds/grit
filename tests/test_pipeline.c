@@ -83,6 +83,11 @@ int main(void) {
     wait_ms(300);
     CHECK(q("SELECT count(*) FROM incidents WHERE category='sudo_misuse'") == 1, "sudo failure becomes a sudo_misuse incident");
 
+    // An ordinary sudo command is not an incident ("PWD=" is the working directory).
+    append("Dec 16 10:00:02 host sudo[6]: alice : TTY=pts/1 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/pacman -Syu\n");
+    wait_ms(300);
+    CHECK(q("SELECT count(*) FROM incidents WHERE category='leaked_password'") == 0, "a normal sudo command is not a leaked password");
+
     // Leaked password: a service wrote a secret to the log. The secret is not stored.
     append("Dec 16 10:00:03 host webapp[5]: login ok password=Tr0ub4dor&3 for carol\n");
     append("Dec 16 10:00:04 host webapp[5]: config api_key=SUPERSECRETKEY1234 loaded\n");

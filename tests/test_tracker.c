@@ -12,11 +12,14 @@ static int g_failures = 0;
 static Tracker t;
 static const TrackerConfig cfg = { .window_s = 60, .warn = 5, .crit = 20, .quiet_s = 300 };
 
-static Incident hit(const char *cat, const char *ip, long now, const char *line) {
+static Incident hit_as(const char *user, int times, const char *cat, const char *ip, long now, const char *line) {
     Incident out;
-    bool ok = tracker_record(&t, &cfg, cat, ip, "bob", line, (time_t)now, &out);
+    bool ok = tracker_record(&t, &cfg, cat, ip, user, line, times, (time_t)now, &out);
     if (!ok) { printf("  [FAIL] tracker_record returned false\n"); g_failures++; }
     return out;
+}
+static Incident hit(const char *cat, const char *ip, long now, const char *line) {
+    return hit_as("bob", 1, cat, ip, now, line);
 }
 
 int main(void) {
@@ -48,18 +51,45 @@ int main(void) {
     }
     CHECK(r.frequency_count == 25, "25 attempts counted (got %d)", r.frequency_count);
 
-    // Old attempts expire: 10 attempts, then one attempt 61 s later counts only itself.
+    // The incident stays critical and keeps its total when the attack slows down.
+    r = hit(CAT_SSH_GUESSING, "203.0.113.9", T0 + 25 + 120, "x");
+    CHECK(r.severity == SEV_CRIT && r.frequency_count == 26, "a later attempt keeps critical and the total 26 (got severity %d, count %d)", (int)r.severity, r.frequency_count);
+
+    // Old attempts expire: 4 attempts, then one more 61 s later is not "5 in the window".
     tracker_init(&t);
-    for (int i = 0; i < 10; i++) hit(CAT_SSH_GUESSING, "203.0.113.5", T0 + i, "x");
-    Incident late = hit(CAT_SSH_GUESSING, "203.0.113.5", T0 + 9 + 61, "late");
-    CHECK(late.frequency_count == 1, "attempts older than the window expire (got %d)", late.frequency_count);
-    CHECK(late.severity == SEV_INFO, "expired attempts no longer raise severity");
+    for (int i = 0; i < 4; i++) hit(CAT_SSH_GUESSING, "203.0.113.5", T0, "x");
+    Incident late = hit(CAT_SSH_GUESSING, "203.0.113.5", T0 + 61, "late");
+    CHECK(late.frequency_count == 5, "the total counts every attempt (got %d)", late.frequency_count);
+    CHECK(late.severity == SEV_INFO, "attempts older than the window do not raise severity");
 
     // Window edge: an attempt exactly 60 s old still counts, 61 s old does not.
     tracker_init(&t);
-    hit(CAT_SSH_GUESSING, "203.0.113.6", T0, "x");
+    for (int i = 0; i < 4; i++) hit(CAT_SSH_GUESSING, "203.0.113.6", T0, "x");
     Incident edge = hit(CAT_SSH_GUESSING, "203.0.113.6", T0 + 60, "x");
-    CHECK(edge.frequency_count == 2, "60 s old still inside the window (got %d)", edge.frequency_count);
+    CHECK(edge.severity == SEV_WARN, "60 s old still inside the window");
+
+    // A "message repeated N times" line counts N attempts, even more than the slot remembers.
+    tracker_init(&t);
+    hit(CAT_SSH_GUESSING, "203.0.113.30", T0, "x");
+    r = hit_as("bob", 5, CAT_SSH_GUESSING, "203.0.113.30", T0 + 1, "x");
+    CHECK(r.frequency_count == 6 && r.severity == SEV_WARN && r.line_count == 2, "1 + 5 repeats: count 6, warning, 2 lines (got %d)", r.frequency_count);
+    r = hit_as("bob", 1000, CAT_SSH_GUESSING, "203.0.113.30", T0 + 2, "x");
+    CHECK(r.frequency_count == 1006 && r.severity == SEV_CRIT, "1000 repeats in one line are counted (got %d)", r.frequency_count);
+
+    // sudo has no address, so two users are two sources; SSH guesses at many names are one.
+    tracker_init(&t);
+    Incident u1 = hit_as("bob", 1, CAT_SUDO_MISUSE, "unknown", T0, "x");
+    Incident u2 = hit_as("eve", 1, CAT_SUDO_MISUSE, "unknown", T0, "x");
+    Incident u3 = hit_as("bob", 1, CAT_SUDO_MISUSE, "unknown", T0, "x");
+    CHECK(strcmp(u1.incident_id, u2.incident_id) != 0 && strcmp(u1.incident_id, u3.incident_id) == 0, "sudo: one incident per user");
+    u1 = hit_as("root", 1, CAT_SSH_GUESSING, "203.0.113.31", T0, "x");
+    u2 = hit_as("admin", 1, CAT_SSH_GUESSING, "203.0.113.31", T0, "x");
+    CHECK(strcmp(u1.incident_id, u2.incident_id) == 0, "ssh: one incident per address, whatever the user name");
+
+    // A single leaked secret is already a warning.
+    tracker_init(&t);
+    r = hit(CAT_LEAKED_PASSWORD, "unknown", T0, "x");
+    CHECK(r.severity == SEV_WARN, "one leaked password is a warning");
 
     // A burst that stays quiet for quiet_s closes; the next attempt opens a new incident.
     tracker_init(&t);

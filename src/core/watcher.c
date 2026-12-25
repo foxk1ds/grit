@@ -91,6 +91,14 @@ static void compile_rules(void) {
 
 #define REDACT_WORK_MAX 8192
 
+// sudo logs the working directory as " ; PWD=/path" (or " : PWD=/path" without a terminal).
+// That is not a password, but it looks like rule 2.
+static bool is_sudo_workdir(const char *text, const regmatch_t *m) {
+    const char *hit = text + m->rm_so;
+    return m->rm_so >= 3 && strncmp(hit, "PWD=/", 5) == 0 &&
+           (strncmp(hit - 3, " ; ", 3) == 0 || strncmp(hit - 3, " : ", 3) == 0);
+}
+
 // Replaces every match of one rule. Result goes to out (always NUL terminated).
 static void apply_rule(RedactRule *rule, const char *in, char *out, size_t out_max) {
     size_t repl_len = strlen(rule->replacement), pos = 0;
@@ -106,11 +114,12 @@ static void apply_rule(RedactRule *rule, const char *in, char *out, size_t out_m
             pos += rest;
             break;
         }
-        size_t prefix = (size_t)m.rm_so;
+        bool keep = is_sudo_workdir(cursor, &m);
+        size_t prefix = (size_t)(keep ? m.rm_eo : m.rm_so);
         if (pos + prefix >= out_max) prefix = out_max - pos - 1;
         memcpy(out + pos, cursor, prefix);
         pos += prefix;
-        if (pos + repl_len < out_max) {
+        if (!keep && pos + repl_len < out_max) {
             memcpy(out + pos, rule->replacement, repl_len);
             pos += repl_len;
         }
@@ -222,9 +231,22 @@ static void parse_ssh_failure(const char *rest, ParsedEvent *out) {
     snprintf(out->user, sizeof(out->user), "%.63s", user);   // long names are cut, not rejected
 }
 
+// rsyslog folds repeats into "message repeated 5 times: [ <message>]".
+// Copies the inner message to out and returns the number of repeats, or 0 if msg is not folded.
+static int unfold_repeated(const char *msg, char *out, size_t out_max) {
+    int times = 0, start = 0;
+    if (sscanf(msg, "message repeated %6d times: [ %n", &times, &start) != 1 || start == 0 || times < 1) return 0;
+    size_t len = strlen(msg + start);
+    if (len == 0 || len >= out_max || msg[start + len - 1] != ']') return 0;
+    memcpy(out, msg + start, len - 1);
+    out[len - 1] = '\0';
+    return times;
+}
+
 bool parse_log_line(const char *line, ParsedEvent *out) {
     if (!out) return false;
     memset(out, 0, sizeof(*out));
+    out->times = 1;
     snprintf(out->user, sizeof(out->user), "unknown");
     snprintf(out->ip, sizeof(out->ip), "unknown");
     if (!line) return false;
@@ -244,6 +266,13 @@ bool parse_log_line(const char *line, ParsedEvent *out) {
 
     bool from_sshd = strcmp(out->program, "sshd") == 0 || strcmp(out->program, "sshd-session") == 0;
     bool from_sudo = strcmp(out->program, "sudo") == 0 || strcmp(out->program, "su") == 0;
+
+    char inner[4096];
+    int repeats = from_sshd || from_sudo ? unfold_repeated(msg, inner, sizeof(inner)) : 0;
+    if (repeats > 0) {
+        out->times = repeats;
+        msg = inner;
+    }
 
     const char *ssh_prefix = "Failed password for ";
     if (from_sshd && strncmp(msg, ssh_prefix, strlen(ssh_prefix)) == 0) {
@@ -314,7 +343,7 @@ static void parse_and_process_line(const char *line) {
 
     // 3. Count per source in the time window, group into one incident.
     Incident inc;
-    if (!tracker_record(&s_tracker, &s_tracker_cfg, category, ip, user, redacted, time(NULL), &inc)) return;
+    if (!tracker_record(&s_tracker, &s_tracker_cfg, category, ip, user, redacted, ev.times, time(NULL), &inc)) return;
 
     // 4. Save, then tell listeners.
     grit_db_save_incident(&inc);

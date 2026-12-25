@@ -31,10 +31,10 @@ typedef struct {
     char category[32];        // one of the CAT_* strings
     char source_ip[46];       // validated IPv4/IPv6 text, or "unknown"
     char target_user[64];
-    int frequency_count;      // attempts inside the counting window
+    int frequency_count;      // all attempts in this incident
     time_t first_seen;
     time_t last_seen;
-    IncidentSeverity severity;
+    IncidentSeverity severity; // highest level reached; it never goes down
     int line_count;
     char lines[INCIDENT_MAX_LINES][INCIDENT_LINE_LEN];  // redacted evidence lines
     long long rev;            // set by the database when saved

@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openDb, DbUnavailableError, listIncidents, incidentsSince, health, insertSimulationRun, maxRev, dbPath, staleDbReason, moveDbAside } from '../lib/mentor/db.ts';
+import { openDb, DbUnavailableError, listIncidents, incidentsSince, health, insertSimulationRun, snapshotCursor, dbPath, staleDbReason, moveDbAside } from '../lib/mentor/db.ts';
 import { incidentEvents, parseCursor } from '../lib/mentor/stream.ts';
 import { appendLines } from '../lib/mentor/simulate.ts';
 
@@ -63,7 +63,9 @@ test('reads incidents with lines, newest first', () => {
   const db = openDb(path);
   assert.deepEqual(listIncidents(db, 10).map((i) => [i.id, i.rev]), [['A', 3], ['B', 2]]);
   assert.deepEqual(incidentsSince(db, 2).map((i) => [i.id, i.lines.length]), [['A', 3]]);
-  assert.equal(maxRev(db), 3);
+  assert.equal(snapshotCursor(db, 1), 2);
+  assert.equal(snapshotCursor(db, 50), 1); // A (rev 3) and B (rev 2)
+  assert.equal(snapshotCursor(openDb(freshDb().path), 50), 0);
 });
 test('reading works while Grit holds the write lock (WAL)', () => {
   const { path, writer } = freshDb();
@@ -115,6 +117,15 @@ test('stream: first connection gets the recent snapshot, then live updates', asy
   const live = await collect(it, 1);
   const data = JSON.parse(live[0].split('data: ')[1]);
   assert.equal(data.id, 'B'); assert.deepEqual(data.lines, ['b1']);
+  ac.abort();
+});
+test('stream: a long attack does not push older incidents out of the snapshot', async () => {
+  const { path, writer } = freshDb();
+  gritSave(writer, 'OLD', 1, ['o']);
+  for (let i = 1; i <= 60; i++) gritSave(writer, 'BIG', i, ['b']);
+  const ac = new AbortController();
+  const got = await collect(incidentEvents(openDb(path), undefined, ac.signal, { pollMs: 20 }), 3);
+  assert.deepEqual(got.slice(1).map((e) => JSON.parse(e.split('data: ')[1]).id), ['OLD', 'BIG']);
   ac.abort();
 });
 test('stream: resuming with Last-Event-ID skips what the browser already has', async () => {

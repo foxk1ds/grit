@@ -13,10 +13,12 @@ void tracker_init(Tracker *t) {
 }
 
 // Finds the slot for this source, or NULL.
-static TrackerSlot *find_slot(Tracker *t, const char *category, const char *ip) {
+static TrackerSlot *find_slot(Tracker *t, const char *category, const char *ip, const char *user) {
+    bool per_user = strcmp(category, CAT_SUDO_MISUSE) == 0;   // sudo has no address: tell users apart
     for (int i = 0; i < TRACKER_SLOTS; i++) {
         TrackerSlot *s = &t->slots[i];
-        if (s->in_use && strcmp(s->category, category) == 0 && strcmp(s->ip, ip) == 0) return s;
+        if (s->in_use && strcmp(s->category, category) == 0 && strcmp(s->ip, ip) == 0 &&
+            (!per_user || strncmp(s->user, user, sizeof(s->user) - 1) == 0)) return s;
     }
     return NULL;
 }
@@ -43,10 +45,10 @@ static void open_incident(Tracker *t, TrackerSlot *s, const char *category, cons
 
 bool tracker_record(Tracker *t, const TrackerConfig *cfg, const char *category,
                     const char *ip, const char *user, const char *redacted_line,
-                    time_t now, Incident *out) {
-    if (!t || !cfg || !category || !ip || !user || !redacted_line || !out) return false;
+                    int times, time_t now, Incident *out) {
+    if (!t || !cfg || !category || !ip || !user || !redacted_line || times < 1 || !out) return false;
 
-    TrackerSlot *s = find_slot(t, category, ip);
+    TrackerSlot *s = find_slot(t, category, ip, user);
     if (s && now - s->last_seen > cfg->quiet_s) {
         open_incident(t, s, category, ip, now);          // quiet too long: new incident
     } else if (!s) {
@@ -57,16 +59,23 @@ bool tracker_record(Tracker *t, const TrackerConfig *cfg, const char *category,
     s->last_seen = now;
     snprintf(s->user, sizeof(s->user), "%.63s", user);
 
-    // Drop attempts older than the window, then add this one.
+    // Drop attempts older than the window, then add the new ones.
     int kept = 0;
     for (int i = 0; i < s->stamp_count; i++)
         if (now - s->stamps[i] <= cfg->window_s) s->stamps[kept++] = s->stamps[i];
-    if (kept == TRACKER_STAMPS) {                         // full: forget the oldest
-        memmove(s->stamps, s->stamps + 1, (TRACKER_STAMPS - 1) * sizeof(time_t));
-        kept--;
+    int added = times < TRACKER_STAMPS ? times : TRACKER_STAMPS;
+    int overflow = kept + added - TRACKER_STAMPS;
+    if (overflow > 0) {                                   // full: forget the oldest
+        memmove(s->stamps, s->stamps + overflow, (size_t)(kept - overflow) * sizeof(time_t));
+        kept -= overflow;
     }
-    s->stamps[kept++] = now;
+    for (int i = 0; i < added; i++) s->stamps[kept++] = now;
     s->stamp_count = kept;
+    s->total += times;
+
+    IncidentSeverity level = kept >= cfg->crit ? SEV_CRIT : kept >= cfg->warn ? SEV_WARN : SEV_INFO;
+    if (level == SEV_INFO && strcmp(category, CAT_LEAKED_PASSWORD) == 0) level = SEV_WARN;   // one leak is enough
+    if (level > s->severity) s->severity = level;
 
     if (s->line_count < INCIDENT_MAX_LINES)
         snprintf(s->lines[s->line_count++], INCIDENT_LINE_LEN, "%s", redacted_line);
@@ -76,10 +85,10 @@ bool tracker_record(Tracker *t, const TrackerConfig *cfg, const char *category,
     snprintf(out->category, sizeof(out->category), "%s", s->category);
     snprintf(out->source_ip, sizeof(out->source_ip), "%s", s->ip);
     snprintf(out->target_user, sizeof(out->target_user), "%s", s->user);
-    out->frequency_count = s->stamp_count;
+    out->frequency_count = s->total;
     out->first_seen = s->first_seen;
     out->last_seen = s->last_seen;
-    out->severity = s->stamp_count >= cfg->crit ? SEV_CRIT : s->stamp_count >= cfg->warn ? SEV_WARN : SEV_INFO;
+    out->severity = s->severity;
     out->line_count = s->line_count;
     for (int i = 0; i < s->line_count; i++)
         snprintf(out->lines[i], INCIDENT_LINE_LEN, "%s", s->lines[i]);

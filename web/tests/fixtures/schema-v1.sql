@@ -7,7 +7,8 @@
 PRAGMA journal_mode = WAL;
 PRAGMA user_version = 1;
 
--- One row per (category, source_ip) burst. Repeats raise count instead of adding rows.
+-- One row per burst from one source: (category, source_ip), plus target_user for sudo_misuse.
+-- Repeats raise count instead of adding rows. severity is the highest level reached.
 CREATE TABLE incidents (
   id          TEXT PRIMARY KEY,
   rev         INTEGER NOT NULL UNIQUE,
