@@ -23,3 +23,4 @@ The team reviews every change and must be able to explain it. Training and evalu
 | 2026-12-21 | Code review fixes: live feed recovers after a 503, attack errors no longer show Grit as offline, a non-SQLite database gets the rename offer; added a test | web `app/mentor/page.tsx`, `lib/mentor/db.ts`, `tests/db-stream.test.ts` | pending |
 | 2026-12-25 | Rewrote both READMEs for the current app and added a screenshot | `README.md`, `web/README.md`, `docs/screenshot.jpg` | pending |
 | 2026-12-26 | Added the missing entries to this log | `AI_USE.md` | pending |
+| 2026-12-29 | Retook the README screenshot from the current app | `docs/screenshot.jpg` | pending |
