@@ -4,7 +4,9 @@
 groups attack attempts into incidents, and shows them live on one screen, where a student
 learns to read what happened. Nothing leaves the computer.
 
-![Grit: live incidents, attack buttons and the mentor panel](docs/screenshot.jpg)
+<p align="center">
+  <img src="docs/banner.png" alt="Grit: an offline cybersecurity mentor for Linux" width="100%">
+</p>
 
 ## The problem
 
