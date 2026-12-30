@@ -19,10 +19,10 @@ import type { ChatSession, ConnectionState } from '@/types';
 const PIN_THRESHOLD_PX = 96;
 
 const SUGGESTIONS = [
-  'Explain what this error means and how to fix it',
-  'Write a Python script that renames every file in a folder',
-  'Summarise the key trade-offs in three bullet points',
-  'Draft a polite email asking a client to confirm a deadline',
+  'What does "Failed password for invalid user" mean in auth.log?',
+  'How do I tell one mistyped password from password guessing?',
+  'How do I turn off SSH password logins and use keys instead?',
+  'A password ended up in a log file. What should I do first?',
 ];
 
 interface ChatWindowProps {
@@ -132,12 +132,12 @@ export default function ChatWindow({
             type="button"
             onClick={onOpenSidebar}
             aria-label="Open sidebar"
-            className="focus-ring -ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground md:hidden transition-colors"
+            className="focus-ring -ml-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground md:hidden transition-colors"
           >
             <Menu className="h-4 w-4" />
           </button>
           <div className="flex items-center gap-2 min-w-0">
-            <span className="truncate font-mono text-xs font-semibold text-foreground">
+            <span className="truncate font-mono text-[13px] font-semibold text-foreground">
               {model ? shortenModelName(model) : 'No model selected'}
             </span>
           </div>
@@ -147,7 +147,7 @@ export default function ChatWindow({
         {/* Right: Connection status dot & Clear button */}
         <div className="flex items-center gap-3 shrink-0">
           <div
-            className="flex items-center gap-1.5 text-xs text-muted-foreground"
+            className="flex items-center gap-1.5 text-[13px] text-muted-foreground"
             title={
               connection === 'online'
                 ? 'Ollama online'
@@ -157,19 +157,19 @@ export default function ChatWindow({
             }
           >
             {connection === 'offline' ? (
-              <span className="flex items-center gap-1.5 text-[11px] font-medium text-red-600 dark:text-red-400">
+              <span className="flex items-center gap-1.5 text-[13px] font-medium text-red-600 dark:text-red-400">
                 <span className="h-2 w-2 rounded-full bg-red-500" />
-                Offline
+                Ollama offline
               </span>
             ) : connection === 'checking' ? (
-              <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <span className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-zinc-400" />
                 Checking
               </span>
             ) : (
-              <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <span className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
                 <span className="h-2 w-2 rounded-full bg-zinc-400 dark:bg-zinc-500" />
-                Online
+                Ollama online
               </span>
             )}
           </div>
@@ -179,7 +179,7 @@ export default function ChatWindow({
             onClick={onClear}
             disabled={isEmpty}
             title="Clear conversation"
-            className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30 disabled:pointer-events-none transition-colors"
+            className="focus-ring flex h-11 w-11 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30 disabled:pointer-events-none transition-colors"
           >
             <Eraser className="h-3.5 w-3.5" />
           </button>
@@ -203,10 +203,10 @@ export default function ChatWindow({
             ) : (
               <div className="w-full max-w-2xl flex flex-col items-center">
                 <h2 className="text-center text-2xl font-semibold tracking-tight text-foreground">
-                  Grit
+                  Ask about Linux security
                 </h2>
-                <p className="mt-1 text-center text-xs text-muted-foreground">
-                  Private, local model inference running directly on your machine.
+                <p className="mt-1.5 text-center text-[15px] text-muted-foreground">
+                  Answers come from a model on this computer. Nothing is sent anywhere.
                 </p>
 
                 {/* Composer in empty state */}
@@ -232,9 +232,9 @@ export default function ChatWindow({
                       type="button"
                       disabled={disabled}
                       onClick={() => onSend(text)}
-                      className="group flex items-center justify-between gap-2.5 rounded-lg border border-border bg-panel p-3 text-left transition-colors hover:bg-muted disabled:opacity-50"
+                      className="focus-ring group flex items-center justify-between gap-2.5 rounded-lg border border-border bg-panel p-3 text-left transition-colors hover:bg-muted active:bg-border disabled:opacity-50"
                     >
-                      <span className="text-xs text-foreground leading-relaxed">{text}</span>
+                      <span className="text-[13px] text-foreground leading-relaxed">{text}</span>
                       <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
                     </button>
                   ))}
@@ -253,7 +253,7 @@ export default function ChatWindow({
               role="log"
               aria-busy={streaming}
               aria-label="Conversation"
-              className="thin-scrollbar h-full overflow-y-auto"
+              className="thin-scrollbar h-full overflow-y-auto px-4 sm:px-6"
             >
               <div className="mx-auto max-w-3xl pb-6">
                 {messages.map((message, index) => (
@@ -284,10 +284,10 @@ export default function ChatWindow({
 
           {/* Banner for dropped connection or error */}
           {banner ? (
-            <div className="px-4 pb-2">
+            <div className="px-4 pb-2 sm:px-6">
               <div className="mx-auto flex max-w-3xl items-start gap-2.5 rounded-lg border border-red-500/30 bg-red-500/[0.05] p-3">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
-                <p className="min-w-0 flex-1 break-words text-xs leading-relaxed text-red-600 dark:text-red-400">
+                <p className="min-w-0 flex-1 break-words text-[13px] leading-relaxed text-red-600 dark:text-red-400">
                   {banner}
                 </p>
                 {error ? (
@@ -332,7 +332,7 @@ function LoadingModels() {
         aria-label="Looking for local models"
         className="mx-auto h-5 w-5 animate-spin rounded-full border-2 border-border border-t-foreground"
       />
-      <p className="mt-3 text-xs text-muted-foreground">Looking for local models…</p>
+      <p className="mt-3 text-[13px] text-muted-foreground">Looking for local models…</p>
     </div>
   );
 }
@@ -343,10 +343,10 @@ function NoModels() {
       <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg border border-border bg-muted/50">
         <Terminal className="h-4 w-4 text-muted-foreground" />
       </div>
-      <h2 className="mt-3 text-sm font-semibold tracking-tight text-foreground">
+      <h2 className="mt-4 text-lg font-semibold tracking-tight text-foreground">
         No models installed yet
       </h2>
-      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+      <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
         Pull a model in your terminal and it will appear here automatically.
       </p>
       <div className="mt-4 space-y-2 text-left">
@@ -361,8 +361,8 @@ function NoModels() {
 function CommandLine({ command, note }: { command: string; note: string }) {
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2">
-      <code className="font-mono text-xs text-foreground">{command}</code>
-      <span className="text-[11px] text-muted-foreground">{note}</span>
+      <code className="font-mono text-[13px] text-foreground">{command}</code>
+      <span className="text-[13px] text-muted-foreground">{note}</span>
     </div>
   );
 }
@@ -372,17 +372,17 @@ function ConnectionPanel({ message, onRetry }: { message: string; onRetry: () =>
     <div className="mx-auto max-w-md rounded-lg border border-red-500/30 bg-red-500/[0.04] p-4 text-left">
       <div className="flex items-center gap-2">
         <Plug className="h-4 w-4 text-red-500" />
-        <h2 className="text-xs font-semibold text-red-600 dark:text-red-400">
+        <h2 className="text-[13px] font-semibold text-red-600 dark:text-red-400">
           Cannot reach Ollama
         </h2>
       </div>
-      <p className="mt-1.5 break-words text-xs leading-relaxed text-red-600/90 dark:text-red-400/90">
+      <p className="mt-1.5 break-words text-[13px] leading-relaxed text-red-600/90 dark:text-red-400/90">
         {message}
       </p>
       <button
         type="button"
         onClick={onRetry}
-        className="focus-ring mt-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-500/20 dark:text-red-400 transition-colors"
+        className="focus-ring mt-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-[13px] font-medium text-red-600 hover:bg-red-500/20 dark:text-red-400 transition-colors"
       >
         Retry connection
       </button>

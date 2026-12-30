@@ -114,7 +114,7 @@ export default MessageBubble;
  */
 function UserMessage({ message }: { message: Message }) {
   return (
-    <div className="flex justify-end px-4 py-3 sm:px-6">
+    <div className="flex justify-end py-3">
       <div className="max-w-[80%] rounded-lg border border-border bg-muted/60 px-4 py-2.5">
         <p className="whitespace-pre-wrap break-words text-[14px] leading-relaxed text-foreground font-sans">
           {message.content}
@@ -144,7 +144,7 @@ function AssistantMessage({
   const showEmptyPulse = streaming && !message.content && !message.thinking;
 
   return (
-    <div className="group/msg w-full px-4 py-4 sm:px-6 text-foreground">
+    <div className="group/msg w-full py-4 text-foreground">
       <div className="w-full">
         {/* Thinking Panel (DeepSeek-R1 / CoT models) */}
         {message.thinking ? <ThinkingPanel text={message.thinking} streaming={streaming} /> : null}

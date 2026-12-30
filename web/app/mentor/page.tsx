@@ -1,14 +1,14 @@
 'use client';
 
-// The one demo screen: Grit status, attack buttons, live incidents, and the mentor panel (Stage 4).
+// The one demo screen: Grit status, attack buttons, the incident list, and the open incident.
 // All log text is rendered as React text children (escaped), never as HTML.
-import { useEffect, useMemo, useState } from 'react';
-import { Radio, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Moon, Sun, TriangleAlert } from 'lucide-react';
 import type { Health, Incident } from '@/lib/mentor/db';
 import { loadSettings, saveSettings } from '@/lib/storage';
 import AttackSidebar, { type ScenarioButton } from '@/components/mentor/AttackSidebar';
-import IncidentCard from '@/components/mentor/IncidentCard';
-import MentorPanel from '@/components/mentor/MentorPanel';
+import IncidentDetail from '@/components/mentor/IncidentDetail';
+import IncidentRow from '@/components/mentor/IncidentRow';
 
 export default function MentorPage() {
   const [incidents, setIncidents] = useState<Map<string, Incident>>(new Map());
@@ -19,6 +19,8 @@ export default function MentorPage() {
   const [streamUp, setStreamUp] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [attackError, setAttackError] = useState<string | null>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+
   function toggleTheme() {
     const next = !document.documentElement.classList.contains('dark');
     document.documentElement.classList.toggle('dark', next);
@@ -80,6 +82,7 @@ export default function MentorPage() {
 
   async function start(id: string) {
     setBusy(id);
+    setSelectedId(null); // open the new incident as soon as it arrives
     setAttackError(null);
     try {
       const r = await fetch('/api/simulate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scenario_id: id }) });
@@ -92,75 +95,86 @@ export default function MentorPage() {
   }
 
   const list = useMemo(() => [...incidents.values()].sort((a, b) => b.rev - a.rev), [incidents]);
-  const selected = (selectedId && incidents.get(selectedId)) || null;
+  // Until the student picks one, the newest incident is open (on wide screens, where both columns fit).
+  const picked = (selectedId && incidents.get(selectedId)) || null;
+  const shown = picked ?? list[0] ?? null;
   const critical = list.filter((i) => i.severity === 2).length;
   const online = !problem && health?.grit_alive === true;
   const offline = problem !== null || health?.grit_alive === false;
+  const status = offline ? 'Grit offline' : !online ? 'Checking…' : streamUp ? `Watching ${health?.log_path.split('/').pop()}` : 'Reconnecting…';
+
+  // Narrow screens show the list or the incident, not both: bring the opened one to the top.
+  useEffect(() => {
+    if (selectedId && window.matchMedia('(max-width: 1023px)').matches) detailRef.current?.scrollIntoView();
+  }, [selectedId]);
 
   return (
     <div className="flex h-full flex-col overflow-y-auto bg-app md:flex-row md:overflow-hidden">
-      <AttackSidebar scenarios={scenarios} busy={busy} disabled={!online} onStart={(id) => void start(id)} onToggleTheme={toggleTheme} />
+      <AttackSidebar scenarios={scenarios} busy={busy} disabled={!online} onStart={(id) => void start(id)} />
 
       <main className="flex min-w-0 flex-1 flex-col md:min-h-0">
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4">
-          <h1 className="text-sm font-semibold text-foreground">Incidents</h1>
-          <span className="pill">{list.length} total{critical ? ` · ${critical} critical` : ''}</span>
-          <div className="ml-auto flex items-center gap-3 text-[11px]" role="status" aria-live="polite">
-            <span className="hidden items-center gap-1.5 text-muted-foreground sm:flex" title="Live feed from the web server">
-              <Radio className={`h-3.5 w-3.5 ${streamUp ? '' : 'animate-pulse'}`} aria-hidden />
-              {streamUp ? 'Live' : 'Reconnecting…'}
+        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border pl-4 pr-2">
+          <h1 className="text-base font-semibold text-foreground">Incidents</h1>
+          {list.length > 0 && (
+            <span className="text-[13px] tabular-nums text-muted-foreground">
+              {list.length}{critical > 0 && `, ${critical} critical`}
             </span>
-            <span
-              className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-medium ${
-                online ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                  : offline ? 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300'
-                    : 'border-border text-muted-foreground'
-              }`}
-              title={health ? `Watching ${health.log_path}` : undefined}
-            >
-              <span className={`h-2 w-2 rounded-full ${online ? 'bg-emerald-500' : offline ? 'bg-red-500' : 'animate-pulse bg-zinc-400'}`} aria-hidden />
-              {online ? 'Grit online' : offline ? 'Grit offline' : 'Checking…'}
-            </span>
-          </div>
+          )}
+          <span role="status" title={health ? `Watching ${health.log_path}` : undefined} className={`ml-auto flex min-w-0 items-center gap-2 text-[13px] ${offline ? 'font-medium text-red-700 dark:text-red-300' : 'text-muted-foreground'}`}>
+            <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${offline ? 'bg-red-500' : online && streamUp ? 'bg-emerald-500' : 'animate-pulse bg-zinc-400'}`} />
+            <span className="truncate">{status}</span>
+          </span>
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label="Switch between light and dark theme"
+            className="focus-ring flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:h-9 md:w-9"
+          >
+            {/* The icon follows the <html class="dark"> switch through CSS, so no state is needed. */}
+            <Sun className="hidden h-4 w-4 dark:block" aria-hidden />
+            <Moon className="h-4 w-4 dark:hidden" aria-hidden />
+          </button>
         </header>
 
-        <div className="flex flex-1 flex-col md:min-h-0 md:overflow-y-auto lg:flex-row lg:overflow-hidden">
-          <div className="thin-scrollbar p-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
-            {offline && (
-              <div role="alert" className="mb-4 flex gap-3 rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-800 dark:text-red-200">
-                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-                <div>
-                  <p className="font-medium">{problem ? 'Something is wrong' : 'Grit is not running'}</p>
-                  <p className="mt-0.5 text-xs opacity-90">{problem ?? 'Attacks will not be detected. Start everything with: npm run app'}</p>
-                </div>
-              </div>
-            )}
+        {offline && (
+          <Notice tone="red" title={problem ? 'Something is wrong' : 'Grit is not running'}>
+            {problem ?? 'Attacks will not be detected. Start everything with: npm run app'}
+          </Notice>
+        )}
+        {attackError && <Notice tone="amber" title="The attack did not start">{attackError}</Notice>}
 
-            {attackError && (
-              <div role="alert" className="mb-4 flex gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200">
-                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-                <p>The attack did not start: {attackError}</p>
-              </div>
-            )}
-
-            {list.length === 0 ? (
-              <div className="flex h-full min-h-[240px] flex-col items-center justify-center text-center">
-                <ShieldCheck className="h-8 w-8 text-muted-foreground" aria-hidden />
-                <p className="mt-3 text-sm font-medium text-foreground">No incidents yet</p>
-                <p className="mt-1 max-w-xs text-xs text-muted-foreground">Press an attack button. Grit will spot it in the log and it will appear here.</p>
-              </div>
-            ) : (
-              <ul className="space-y-2" aria-label="Incidents, newest first">
-                {list.map((inc) => (
-                  <IncidentCard key={inc.id} incident={inc} selected={inc.id === selectedId} onSelect={setSelectedId} />
-                ))}
-              </ul>
-            )}
+        {!shown ? (
+          <div className="flex flex-1 flex-col items-center justify-center px-6 py-16 text-center">
+            <p className="text-lg font-semibold text-foreground">No incidents yet</p>
+            <p className="mt-1.5 max-w-xs text-pretty text-[15px] leading-relaxed text-muted-foreground">Start an attack. Grit finds it in the log and it opens here.</p>
           </div>
-
-          <MentorPanel incident={selected} />
-        </div>
+        ) : (
+          <div className="flex flex-1 flex-col md:min-h-0 lg:flex-row">
+            <ul aria-label="Incidents, newest first" className={`thin-scrollbar md:min-h-0 md:overflow-y-auto lg:block lg:w-72 lg:shrink-0 xl:w-80 lg:border-r lg:border-border ${picked ? 'hidden' : ''}`}>
+              {list.map((inc) => (
+                <IncidentRow key={inc.id} incident={inc} current={inc === shown} onSelect={setSelectedId} />
+              ))}
+            </ul>
+            <div ref={detailRef} className={`thin-scrollbar md:min-h-0 md:overflow-y-auto lg:block lg:flex-1 ${picked ? '' : 'hidden'}`}>
+              <IncidentDetail incident={shown} onBack={() => setSelectedId(null)} />
+            </div>
+          </div>
+        )}
       </main>
+    </div>
+  );
+}
+
+const TONES = {
+  red: 'border-red-500/40 bg-red-500/10 text-red-800 dark:text-red-200',
+  amber: 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200',
+};
+
+function Notice({ tone, title, children }: { tone: keyof typeof TONES; title: string; children: string }) {
+  return (
+    <div role="alert" className={`flex shrink-0 gap-3 border-b px-4 py-3 text-sm ${TONES[tone]}`}>
+      <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+      <p className="min-w-0 [overflow-wrap:anywhere]"><span className="font-semibold">{title}.</span> {children}</p>
     </div>
   );
 }

@@ -1,7 +1,7 @@
 'use client';
 
-import Link from 'next/link';
-import { MessageSquare, Settings2, ShieldAlert, SquarePen, Trash2, X } from 'lucide-react';
+import AppNav from './AppNav';
+import { MessageSquare, Settings2, SquarePen, Trash2, X } from 'lucide-react';
 import { formatRelativeTime } from '@/lib/format';
 import type { ChatSession } from '@/types';
 
@@ -48,17 +48,13 @@ export default function Sidebar({
         }`}
       >
         {/* Top: Grit Brand Header */}
-        <div className="flex h-14 shrink-0 items-center justify-between border-b border-border px-4">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-sm tracking-tight text-foreground font-sans">
-              Grit
-            </span>
-          </div>
+        <div className="flex h-14 shrink-0 items-center border-b border-border px-4">
+          <AppNav current="/" />
           <button
             type="button"
             onClick={onClose}
             aria-label="Close sidebar"
-            className="focus-ring rounded-md p-1 text-muted-foreground hover:text-foreground md:hidden transition-colors"
+            className="focus-ring -mr-2 flex h-11 w-9 items-center justify-center rounded-md text-muted-foreground hover:text-foreground md:hidden transition-colors"
           >
             <X className="h-4 w-4" />
           </button>
@@ -69,13 +65,13 @@ export default function Sidebar({
           <button
             type="button"
             onClick={onNewChat}
-            className="focus-ring group flex w-full items-center justify-between rounded-lg border border-border bg-muted/50 px-3 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted"
+            className="focus-ring group flex w-full items-center justify-between rounded-lg border border-border bg-muted/50 px-3 py-2.5 text-left text-sm font-medium text-foreground transition-colors hover:bg-muted"
           >
             <div className="flex items-center gap-2">
               <SquarePen className="h-3.5 w-3.5 text-muted-foreground group-hover:text-foreground transition-colors" />
               <span>New chat</span>
             </div>
-            <kbd className="rounded border border-border bg-panel px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+            <kbd className="rounded border border-border bg-panel px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
               {newChatShortcut}
             </kbd>
           </button>
@@ -84,10 +80,10 @@ export default function Sidebar({
         {/* 2. Conversation List in the Middle */}
         <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-2">
           {sessions.length === 0 ? (
-            <div className="px-3 py-8 text-center text-xs text-muted-foreground leading-relaxed">
+            <div className="px-3 py-8 text-center text-[13px] text-muted-foreground leading-relaxed">
               No conversations yet.
               <br />
-              Start chatting or open Settings.
+              Your chats stay on this computer.
             </div>
           ) : (
             <ul className="space-y-0.5">
@@ -118,10 +114,10 @@ export default function Sidebar({
                           <MessageSquare className="h-3.5 w-3.5 shrink-0" />
                         )}
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-xs font-medium">
+                          <span className="block truncate text-sm font-medium">
                             {session.title}
                           </span>
-                          <span className="block truncate text-[10px] text-muted-foreground">
+                          <span className="block truncate text-xs text-muted-foreground">
                             {isGenerating ? 'Generating…' : formatRelativeTime(session.updatedAt)}
                           </span>
                         </span>
@@ -135,7 +131,7 @@ export default function Sidebar({
                         }}
                         aria-label={`Delete "${session.title}"`}
                         title="Delete chat"
-                        className="focus-ring mr-1 shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-opacity hover:text-red-500 focus:opacity-100 group-hover/row:opacity-100"
+                        className="focus-ring mr-1 shrink-0 rounded-md p-1.5 text-muted-foreground transition-opacity md:opacity-0 hover:text-red-500 focus:opacity-100 md:group-hover/row:opacity-100"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -149,17 +145,10 @@ export default function Sidebar({
 
         {/* 3. Settings Button Pinned at the Bottom */}
         <div className="shrink-0 border-t border-border p-2 bg-panel">
-          <Link
-            href="/mentor"
-            className="focus-ring flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <ShieldAlert className="h-4 w-4" />
-            <span>Incidents</span>
-          </Link>
           <button
             type="button"
             onClick={onOpenSettings}
-            className="focus-ring flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            className="focus-ring flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
             <Settings2 className="h-4 w-4" />
             <span>Settings</span>

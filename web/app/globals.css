@@ -10,7 +10,7 @@
     --elevated-bg: 255 255 255;
     --border: 228 228 231;
     --muted: 244 244 245;
-    --muted-foreground: 113 113 122;
+    --muted-foreground: 90 90 99;
     --foreground: 9 9 11;
     color-scheme: light;
   }
@@ -42,6 +42,16 @@
     @apply border-border;
   }
 
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+
   ::selection {
     @apply bg-zinc-300 text-zinc-900 dark:bg-zinc-700 dark:text-zinc-100;
   }
@@ -52,21 +62,13 @@
     @apply rounded-md border border-border bg-muted px-1.5 py-0.5 font-mono text-[0.85em] font-medium text-foreground;
   }
 
-  .pill {
-    @apply inline-flex items-center rounded border border-border bg-muted px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-muted-foreground;
-  }
-
-  .glass-panel {
-    @apply border-border bg-panel;
-  }
-
   .focus-ring {
-    @apply outline-none focus-visible:ring-1 focus-visible:ring-foreground focus-visible:ring-offset-0;
+    @apply outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-0;
   }
 
-  .command-bar {
-    @apply border border-border bg-elevated transition-colors duration-150;
-    @apply focus-within:border-foreground/40;
+  /* For rows that touch the edge of a scrolling column, where an outer ring would be cut. */
+  .focus-ring-inset {
+    @apply outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-foreground;
   }
 
   .thin-scrollbar {
@@ -96,8 +98,9 @@
   .prose pre code {
     @apply bg-transparent p-0 text-inherit;
   }
-  .prose pre code::before,
-  .prose pre code::after {
+  /* The typography plugin prints backticks around inline code. */
+  .prose code::before,
+  .prose code::after {
     content: '';
   }
   .prose table {

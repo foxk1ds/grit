@@ -75,7 +75,7 @@ export default function ChatInput({
             disabled={streaming}
             aria-label="New chat"
             title="New chat"
-            className="focus-ring mb-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 transition-colors"
+            className="focus-ring mb-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 transition-colors"
           >
             <Plus className="h-4 w-4" />
           </button>
@@ -96,7 +96,7 @@ export default function ChatInput({
           disabled={disabled}
           placeholder={placeholder}
           aria-label="Message"
-          className="thin-scrollbar max-h-[160px] min-w-0 flex-1 resize-none border-0 bg-transparent py-1 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-0 disabled:opacity-50 leading-relaxed font-sans"
+          className="thin-scrollbar max-h-[160px] min-w-0 flex-1 resize-none border-0 bg-transparent py-1.5 text-base text-foreground md:text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-0 disabled:opacity-50 leading-relaxed font-sans"
         />
 
         {/* Action Button: Send or Stop */}
@@ -107,7 +107,7 @@ export default function ChatInput({
               onClick={onStop}
               aria-label="Stop generation"
               title="Stop generation"
-              className="focus-ring flex h-7 w-7 items-center justify-center rounded-md bg-foreground text-app hover:opacity-85 transition-opacity"
+              className="focus-ring flex h-9 w-9 items-center justify-center rounded-md bg-foreground text-app hover:opacity-85 transition-opacity"
             >
               <Square className="h-3 w-3 fill-current" />
             </button>
@@ -118,7 +118,7 @@ export default function ChatInput({
               disabled={!canSend}
               aria-label="Send message"
               title="Send message"
-              className="focus-ring flex h-7 w-7 items-center justify-center rounded-md bg-foreground text-app hover:opacity-85 disabled:opacity-20 disabled:pointer-events-none transition-opacity"
+              className="focus-ring flex h-9 w-9 items-center justify-center rounded-md bg-foreground text-app hover:opacity-85 disabled:opacity-20 disabled:pointer-events-none transition-opacity"
             >
               <ArrowUp className="h-4 w-4" />
             </button>
@@ -126,13 +126,13 @@ export default function ChatInput({
         </div>
       </div>
 
-      <p className="mt-1.5 text-center font-mono text-[11px] text-muted-foreground hidden sm:block">
+      <p className="mt-1.5 text-center text-xs text-muted-foreground hidden sm:block">
         {streaming ? (
           'Streaming… press Stop to cancel'
         ) : (
           <>
-            <kbd className="font-mono">enter</kbd> to send ·{' '}
-            <kbd className="font-mono">shift + enter</kbd> for new line
+            <kbd className="font-sans">Enter</kbd> to send,{' '}
+            <kbd className="font-sans">Shift+Enter</kbd> for a new line
           </>
         )}
       </p>

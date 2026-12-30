@@ -154,11 +154,11 @@ web/
   app/mentor/page.tsx    the incident screen
   app/page.tsx           chat with a local model (Ollama)
   app/api/               health, incidents, live stream, scenarios, simulate, chat, models
-  components/mentor/     incident card, attack list, mentor panel
+  components/mentor/     attack list, incident list, open incident
   lib/mentor/            database reader, stream, scenarios, request checks
   data/scenarios.json    attack scenarios written by the team
   tests/                 web tests (node --test)
-docs/                    design notes and the screenshot
+docs/                    design notes and the banner
 AI_USE.md                AI Use Declaration (working log)
 ```
 
