@@ -105,6 +105,21 @@ int main(void) {
     CHECK(q("SELECT count(*) FROM incidents WHERE category='leaked_password'") == 1, "the key joins the same leaked_password incident");
     CHECK(text_count("text LIKE '%ordinary line%'") == 0, "ordinary lines are not incidents");
 
+    // A username that looks like the start of a private key must not hide the attacks after it.
+    append("Dec 16 10:00:07 host sshd[1]: Invalid user -----BEGIN PRIVATE KEY----- from 203.0.113.88 port 5\n");
+    append("Dec 16 10:00:07 host sshd[1]: Failed password for invalid user -----BEGIN PRIVATE KEY----- from 203.0.113.88 port 5 ssh2\n");
+    for (int i = 0; i < 5; i++) append(SSH("203.0.113.88", "2222"));
+    append("Dec 16 10:00:08 host webapp[5]: password=AfterMarker1 seen\n");
+    wait_ms(300);
+    CHECK(q("SELECT count FROM incidents WHERE source_ip='203.0.113.88'") == 6, "a key marker as a username does not blind Grit (count %lld)", q("SELECT count FROM incidents WHERE source_ip='203.0.113.88'"));
+    CHECK(text_count("text LIKE '%host webapp[5]: <REDACTED> seen%'") == 1, "secrets logged after it are still detected");
+
+    // A secret typed as the username is hidden in target_user too, also when the name is long.
+    append("Dec 16 10:00:09 host sshd[1]: Failed password for invalid user token=NameSecret1 from 203.0.113.89 port 6 ssh2\n");
+    append("Dec 16 10:00:09 host sshd[1]: Failed password for invalid user token=\"NameSecret2 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" from 203.0.113.90 port 6 ssh2\n");
+    wait_ms(300);
+    CHECK(q("SELECT count(*) FROM incidents WHERE source_ip IN ('203.0.113.89','203.0.113.90') AND target_user='<REDACTED>'") == 2, "a secret used as a username is redacted");
+
     // rev only grows.
     CHECK(q("SELECT count(*) FROM incidents") == q("SELECT count(DISTINCT rev) FROM incidents"), "every incident has its own rev");
 

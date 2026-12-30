@@ -34,9 +34,10 @@ and what a safe first action would be.
                                                      through Ollama (Stage 4)
 ```
 
-1. **Grit** (`src/`, C23) follows one log file with `inotify`. Every new line is redacted
-   (private keys, passwords, tokens become `<REDACTED>`), then parsed. Only lines from the
-   right program count (`sshd` for SSH, `sudo` for sudo), and the address is validated.
+1. **Grit** (`src/`, C23) follows one log file with `inotify`. Every new line is parsed:
+   only lines from the right program count (`sshd` for SSH, `sudo` for sudo), and the address
+   is validated. Private keys, passwords and tokens become `<REDACTED>` in the line and in the
+   user name before anything is stored.
 2. The **tracker** counts attempts per (category, address), and per user for sudo. 5 attempts
    within 60 seconds make a warning, 20 make it critical; a leaked password is always at least
    a warning. An incident keeps the highest level it reached. A source that is quiet for
@@ -61,6 +62,8 @@ commands.
 - Every request that changes something must carry an `Origin` equal to the `Host`, so other
   websites cannot trigger it.
 - Log text is shown only as escaped text, never as HTML.
+- Pictures in a model's answer are shown as links, so an answer cannot contact another server
+  by itself.
 - Data directories are created with mode `0700` and the demo log with `0600`.
 
 ## Install
@@ -167,7 +170,8 @@ AI_USE.md                AI Use Declaration (working log)
   journal have no `auth.log`; point `GRIT_LOG` at a file that receives the same lines.
 - **Three categories:** SSH password guessing, sudo misuse, leaked password. Other attacks are
   not detected.
-- **One user, one machine.** The web app serves `127.0.0.1` only and has no login.
+- **One user, one machine.** The web app serves `127.0.0.1` only and has no login, so other
+  accounts on the same computer can open it while it runs.
 - **The mentor is not built yet** (Stage 4). The panel shows the questions it will ask.
 - Attack scenarios are written by hand and use documentation-only addresses (`203.0.113.0/24`).
 

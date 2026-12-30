@@ -24,3 +24,4 @@ The team reviews every change and must be able to explain it. Training and evalu
 | 2026-12-25 | Rewrote both READMEs for the current app and added a screenshot | `README.md`, `web/README.md`, `docs/screenshot.jpg` | pending |
 | 2026-12-26 | Added the missing entries to this log | `AI_USE.md` | pending |
 | 2026-12-29 | Retook the README screenshot from the current app | `docs/screenshot.jpg` | pending |
+| 2026-12-31 | Security review fixes: a private-key marker used as an SSH username no longer hides later attacks, secrets in user names are redacted, pictures in model answers are shown as links; `npm audit fix`; tests added | `src/core/watcher.c`, `src/core/watcher.h`, `tests/test_pipeline.c`, web `components/MessageBubble.tsx`, `package-lock.json`, `README.md` | pending |

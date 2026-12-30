@@ -228,7 +228,7 @@ static void parse_ssh_failure(const char *rest, ParsedEvent *out) {
     if (strncmp(user, "invalid user ", 13) == 0) user += 13;
     if (user[0] == '\0') return;
     snprintf(out->ip, sizeof(out->ip), "%.45s", address);
-    snprintf(out->user, sizeof(out->user), "%.63s", user);   // long names are cut, not rejected
+    snprintf(out->user, sizeof(out->user), "%s", user);
 }
 
 // rsyslog folds repeats into "message repeated 5 times: [ <message>]".
@@ -320,18 +320,27 @@ void watcher_set_thresholds(int window_s, int warn, int crit) {
 
 // One complete log line in; zero or one incident update out.
 static void parse_and_process_line(const char *line) {
-    // 1. Redact first. Everything after this point only ever sees the redacted text.
+    // 1. Is it a security event? The ORIGINAL line is parsed: redaction could break its fixed shape.
+    ParsedEvent ev;
+    bool is_event = parse_log_line(line, &ev);
+
+    // 2. Redact. Only redacted text is stored or shown.
+    // sshd lines and events never carry a multi-line key, but they do carry a name chosen by the attacker.
+    // They get their own state, so the name "-----BEGIN PRIVATE KEY-----" cannot hide the lines after it.
+    RedactState line_state = {0};
+    bool own_state = is_event || strncmp(ev.program, "sshd", 4) == 0;
     char redacted[INCIDENT_LINE_LEN];
-    int flags = redact_line_stateful(line, redacted, sizeof(redacted), &s_redact_state);
+    int flags = redact_line_stateful(line, redacted, sizeof(redacted), own_state ? &line_state : &s_redact_state);
     if (flags & REDACT_CONTINUATION) return;      // inside a multi-line key: hidden, not counted again
 
-    // 2. Is it a security event? The ORIGINAL line is parsed (the secret is not part of the fields we read).
-    ParsedEvent ev;
+    char event_user[sizeof(ev.user)];
     const char *category, *ip, *user;
-    if (parse_log_line(line, &ev)) {
+    if (is_event) {
         category = ev.kind == EVT_SSH_FAILED_PASSWORD ? CAT_SSH_GUESSING : CAT_SUDO_MISUSE;
         ip = ev.ip;
-        user = ev.user;
+        // The name can hold a secret too (a token pasted at the login prompt).
+        redact_line_stateful(ev.user, event_user, sizeof(event_user), &(RedactState){0});
+        user = event_user;
     } else if (flags & REDACT_CHANGED) {
         // Any other line that had a secret in it: a password or key written to a log.
         category = CAT_LEAKED_PASSWORD;

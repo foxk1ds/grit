@@ -47,6 +47,21 @@ const MARKDOWN_COMPONENTS: Components = {
     );
   },
 
+  // Loading a picture sends its URL to another server without a click, and a model fooled by
+  // text in a log could put chat content in that URL. Show a link instead.
+  img({ src, alt }) {
+    return (
+      <a
+        href={typeof src === 'string' ? src : undefined}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="font-medium text-foreground underline decoration-muted-foreground/40 underline-offset-2"
+      >
+        [image: {alt || 'no description'}]
+      </a>
+    );
+  },
+
   table({ children }) {
     return (
       <div className="my-4 overflow-x-auto rounded-lg border border-border">
@@ -64,7 +79,6 @@ const PROSE_CLASSES = [
   'prose-li:text-[14.5px] prose-li:leading-7 prose-li:marker:text-muted-foreground',
   'prose-strong:font-semibold prose-strong:text-foreground',
   'prose-blockquote:border-l-2 prose-blockquote:border-border prose-blockquote:font-normal prose-blockquote:not-italic prose-blockquote:text-muted-foreground',
-  'prose-img:rounded-lg',
 ].join(' ');
 
 interface MessageBubbleProps {
